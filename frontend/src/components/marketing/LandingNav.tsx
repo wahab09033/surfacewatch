@@ -1,15 +1,5 @@
 "use client";
 
-/**
- * The landing page's sticky navbar.
- *
- * This is the only interactive piece of the marketing page, which is why it is
- * the only Client Component in it — everything else is static and renders on the
- * server. The one bit of state is whether the page has scrolled, used to fade in
- * the bottom border and the blur: sitting flush against the hero with a hard
- * border from the first frame makes the header look detached from the page.
- */
-
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -17,25 +7,18 @@ import { Logo } from "@/components/app/icons";
 import { buttonClass } from "@/components/ui/buttonStyles";
 import { cn } from "@/lib/format";
 
-// Product is the only one with a section on this page. The other three point at
-// routes that do not exist yet — they are the standard marketing-nav set and are
-// here because the layout needs them, but they will 404 until those pages are
-// built. Better a real href to write than an anchor that silently scrolls
-// nowhere, which is what `#docs` would do today.
 const NAV_LINKS = [
-  { label: "Product", href: "#product" },
-  { label: "Docs", href: "/docs" },
-  { label: "Pricing", href: "/pricing" },
-  { label: "Blog", href: "/blog" },
+  { label: "Pipeline", href: "/#pipeline" },
+  { label: "Capabilities", href: "/#capabilities" },
+  { label: "Security", href: "/#security" },
+  { label: "Reports", href: "/#reports" },
 ];
 
 export function LandingNav() {
   const [scrolled, setScrolled] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    // Read once on mount as well as on scroll: a reload partway down the page
-    // restores the scroll position without firing an event, and the header
-    // would otherwise render transparent over content.
     const onScroll = () => setScrolled(window.scrollY > 8);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -46,25 +29,27 @@ export function LandingNav() {
     <header
       className={cn(
         "sticky top-0 z-40 transition-colors duration-200",
-        // supports-[backdrop-filter] so browsers without it get an opaque bar
-        // rather than translucent text over scrolling content.
-        scrolled
-          ? "border-b border-border bg-bg/80 supports-[backdrop-filter]:backdrop-blur-md"
+        scrolled || mobileOpen
+          ? "border-b border-border bg-bg/90 supports-[backdrop-filter]:backdrop-blur-md"
           : "border-b border-transparent bg-transparent",
       )}
     >
-      <nav className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+      <nav
+        aria-label="Primary"
+        className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6"
+      >
         <Link
           href="/"
-          className="flex shrink-0 items-center gap-2 rounded text-text transition-colors hover:text-accent"
+          className="flex shrink-0 items-center gap-2.5 rounded text-text transition-colors hover:text-accent"
         >
           <Logo />
           <span className="text-sm font-semibold tracking-tight">SurfaceWatch</span>
+          <span className="hidden items-center gap-1.5 rounded-full border border-border bg-surface px-2 py-0.5 text-xs font-medium text-muted sm:inline-flex">
+            <span className="h-1.5 w-1.5 rounded-full bg-ok-fg" aria-hidden="true" />
+            ASM v2
+          </span>
         </Link>
 
-        {/* Hidden below md rather than collapsed into a hamburger: four
-            same-page anchors are reachable by scrolling on a phone, and a menu
-            that exists only to hold them is a control with nothing behind it. */}
         <ul className="hidden items-center gap-1 md:flex">
           {NAV_LINKS.map((link) => (
             <li key={link.href}>
@@ -85,8 +70,64 @@ export function LandingNav() {
           <Link href="/register" className={buttonClass("primary", "sm")}>
             Get started
           </Link>
+          <button
+            type="button"
+            aria-expanded={mobileOpen}
+            aria-controls="landing-mobile-menu"
+            aria-label="Toggle navigation menu"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            className="inline-flex h-8 w-8 items-center justify-center rounded border border-border bg-surface text-text md:hidden"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              {mobileOpen ? (
+                <path
+                  d="M4 4l8 8M12 4l-8 8"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              ) : (
+                <path
+                  d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              )}
+            </svg>
+          </button>
         </div>
       </nav>
+
+      {mobileOpen && (
+        <div
+          id="landing-mobile-menu"
+          className="border-t border-border bg-bg px-4 py-3 md:hidden"
+        >
+          <ul className="flex flex-col gap-1">
+            {NAV_LINKS.map((link) => (
+              <li key={link.href}>
+                <Link
+                  href={link.href}
+                  onClick={() => setMobileOpen(false)}
+                  className="block rounded px-3 py-2 text-sm text-text hover:bg-surface"
+                >
+                  {link.label}
+                </Link>
+              </li>
+            ))}
+            <li className="mt-1 border-t border-border pt-2">
+              <Link
+                href="/login"
+                onClick={() => setMobileOpen(false)}
+                className="block rounded px-3 py-2 text-sm font-medium text-accent hover:bg-surface"
+              >
+                Log in to console
+              </Link>
+            </li>
+          </ul>
+        </div>
+      )}
     </header>
   );
 }

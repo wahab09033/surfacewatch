@@ -17,10 +17,15 @@ from typing import Any
 
 from celery import shared_task
 from jinja2 import Environment, select_autoescape
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 
 from db.database import session_scope
 from models import Asset, Finding, FindingStatus, Organisation, Report, Scan, Severity
+from services.report_remediation import (
+    build_finding_solution,
+    build_hardening_checklist,
+    build_remediation_roadmap,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +61,22 @@ _HTML_TEMPLATE = """
   .card { flex: 1; border: 1px solid #e2e8f0; border-radius: 4pt; padding: 8pt; }
   .card .n { font-size: 18pt; font-weight: 700; }
   .card .l { font-size: 8.5pt; color: #64748b; text-transform: uppercase; }
-  .finding { break-inside: avoid; border-left: 3pt solid #cbd5e1; padding-left: 8pt; margin: 10pt 0; }
+  .finding { break-inside: avoid; border: 1px solid #e2e8f0; border-left: 3.5pt solid #cbd5e1; border-radius: 4pt; padding: 10pt 12pt; margin: 12pt 0; background: #ffffff; }
   .finding.critical, .finding.high { border-left-color: #b91c1c; }
   .finding.medium { border-left-color: #c2410c; }
+  .finding.low { border-left-color: #a16207; }
   .muted { color: #64748b; font-size: 9pt; }
+  .pill { display: inline-block; padding: 1pt 5pt; border-radius: 3pt; font-size: 8pt; font-weight: 600; background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+  .pill.action { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+  .pill.baseline { background: #f0fdfa; color: #0f766e; border-color: #99f6e4; }
+  .remediation-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4pt; padding: 8pt 10pt; margin-top: 8pt; }
+  .remediation-box h4 { font-size: 9.5pt; margin: 6pt 0 3pt; color: #0f172a; text-transform: uppercase; letter-spacing: .03em; }
+  .remediation-box h4:first-child { margin-top: 0; }
+  .remediation-box ol, .remediation-box ul { margin: 3pt 0 6pt 14pt; padding: 0; }
+  .remediation-box li { margin-bottom: 2.5pt; font-size: 9.2pt; }
+  .checklist-item { break-inside: avoid; border: 1px solid #e2e8f0; border-radius: 4pt; padding: 8pt 10pt; margin-bottom: 8pt; }
+  .checklist-item ul { margin: 4pt 0 0 14pt; padding: 0; }
+  .checklist-item li { font-size: 9.2pt; margin-bottom: 2pt; }
   code { background: #f1f5f9; padding: 1pt 3pt; border-radius: 2pt; font-size: 8.5pt; }
 </style>
 </head>
@@ -82,8 +99,43 @@ _HTML_TEMPLATE = """
     across {{ org.domain }}. {{ stats.open }} finding{{ '' if stats.open == 1 else 's' }}
     {{ 'is' if stats.open == 1 else 'are' }} currently open, of which
     {{ stats.by_severity.critical + stats.by_severity.high }} rate high or critical
-    and warrant attention first.
+    and warrant immediate remediation. Each finding below includes technical evidence,
+    immediate containment, step-by-step remediation, hardening controls, and post-fix verification.
   </p>
+
+  <h2>Prioritised remediation roadmap</h2>
+  <table>
+    <thead><tr><th>Priority &amp; SLA</th><th>Severity</th><th>Asset</th><th>Issue</th><th>Required solution</th></tr></thead>
+    <tbody>
+    {% for item in roadmap %}
+      <tr>
+        <td><strong>{{ item.priority }}</strong><br><span class="muted">SLA: {{ item.sla_window }}</span></td>
+        <td><span class="sev {{ item.severity }}">{{ item.severity|upper }}</span></td>
+        <td class="muted">{{ item.asset }}</td>
+        <td>{{ item.title }}{% if item.cve_id %}<br><code>{{ item.cve_id }}</code>{% endif %}</td>
+        <td>{{ item.primary_fix }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No open remediation items matched the selected filters.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Attack-surface tightening &amp; hardening checklist</h2>
+  {% for block in hardening_checklist %}
+    <div class="checklist-item">
+      <div>
+        <strong>{{ block.domain }}</strong>
+        &nbsp;<span class="pill {{ 'action' if block.status == 'Action Required' else 'baseline' }}">{{ block.status }}</span>
+      </div>
+      <div class="muted" style="margin-top: 2pt;">Scope: {{ block.targets|join(', ') }}</div>
+      <ul>
+        {% for ctrl in block.controls %}
+          <li>{{ ctrl }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endfor %}
 
   <h2>Highest-risk assets</h2>
   <table>
@@ -92,10 +144,10 @@ _HTML_TEMPLATE = """
     {% for a in assets %}
       <tr>
         <td>{{ a.hostname }}</td>
-        <td class="muted">{{ a.ip or '—' }}</td>
+        <td class="muted">{{ a.ip or '-' }}</td>
         <td>{{ '%.1f'|format(a.risk_score) }}</td>
-        <td class="muted">{{ a.open_ports|join(', ') or '—' }}</td>
-        <td class="muted">{{ a.technologies[:6]|join(', ') or '—' }}</td>
+        <td class="muted">{{ a.open_ports|join(', ') or '-' }}</td>
+        <td class="muted">{{ a.technologies[:6]|join(', ') or '-' }}</td>
       </tr>
     {% else %}
       <tr><td colspan="5" class="muted">No assets recorded.</td></tr>
@@ -103,7 +155,7 @@ _HTML_TEMPLATE = """
     </tbody>
   </table>
 
-  <h2>Findings</h2>
+  <h2>Findings &amp; detailed remediation playbooks</h2>
   {% for f in findings %}
     <div class="finding {{ f.severity.value }}">
       <h3>
@@ -111,13 +163,49 @@ _HTML_TEMPLATE = """
         {{ f.title }}
       </h3>
       <div class="muted">
-        {% if f.cve_id %}<code>{{ f.cve_id }}</code>{% endif %}
+        <span class="pill">{{ f.solution.priority }} (SLA {{ f.solution.sla_window }})</span>
+        {% if f.cve_id %} &middot; <code>{{ f.cve_id }}</code>{% endif %}
         {% if f.cvss_score %} &middot; CVSS {{ f.cvss_score }}{% endif %}
+        {% if f.cvss_vector %} (<code>{{ f.cvss_vector }}</code>){% endif %}
         {% if f.asset_hostname %} &middot; {{ f.asset_hostname }}{% endif %}
-        &middot; {{ f.status.value }}
+        {% if f.source %} &middot; source: {{ f.source }}{% endif %}
+        &middot; status: {{ f.status.value }}
       </div>
-      {% if f.description %}<p>{{ f.description }}</p>{% endif %}
-      {% if f.remediation %}<p><strong>Remediation.</strong> {{ f.remediation }}</p>{% endif %}
+      {% if f.description %}<p><strong>Risk description.</strong> {{ f.description }}</p>{% endif %}
+      {% if f.solution.evidence_items %}
+        <p class="muted"><strong>Observed evidence:</strong> {{ f.solution.evidence_items|join(' | ') }}</p>
+      {% endif %}
+
+      <div class="remediation-box">
+        <h4>Immediate containment</h4>
+        <p style="margin: 2pt 0 6pt; font-size: 9.2pt;">{{ f.solution.containment }}</p>
+
+        <h4>Step-by-step remediation process</h4>
+        <ol>
+          {% for step in f.solution.steps %}
+            <li>{{ step }}</li>
+          {% endfor %}
+        </ol>
+
+        <h4>What to tighten up (hardening controls)</h4>
+        <ul>
+          {% for item in f.solution.hardening %}
+            <li>{{ item }}</li>
+          {% endfor %}
+        </ul>
+
+        <h4>Post-fix verification</h4>
+        <ul>
+          {% for check in f.solution.verification %}
+            <li>{{ check }}</li>
+          {% endfor %}
+        </ul>
+
+        {% if f.references %}
+          <h4>References</h4>
+          <div class="muted">{{ f.references|join(' | ') }}</div>
+        {% endif %}
+      </div>
     </div>
   {% else %}
     <p class="muted">No findings matched the selected filters.</p>
@@ -170,25 +258,36 @@ def _collect(org_id: uuid.UUID, options: dict[str, Any]) -> dict[str, Any]:
                 continue
             if finding.severity == Severity.INFO and not options.get("include_info"):
                 continue
-            findings.append(
-                {
-                    "id": str(finding.id),
-                    "title": finding.title,
-                    "severity": finding.severity,
-                    "cve_id": finding.cve_id,
-                    "cvss_score": finding.cvss_score,
-                    "description": finding.description,
-                    "remediation": finding.remediation,
-                    "status": finding.status,
-                    "asset_hostname": hostname,
-                    "first_seen": finding.first_seen.isoformat() if finding.first_seen else None,
-                }
+            entry = {
+                "id": str(finding.id),
+                "title": finding.title,
+                "severity": finding.severity,
+                "cve_id": finding.cve_id,
+                "cvss_score": finding.cvss_score,
+                "cvss_vector": finding.cvss_vector,
+                "source": finding.source,
+                "description": finding.description,
+                "remediation": finding.remediation,
+                "evidence": finding.evidence or {},
+                "references": finding.references or [],
+                "status": finding.status,
+                "asset_hostname": hostname,
+                "first_seen": finding.first_seen.isoformat() if finding.first_seen else None,
+            }
+            entry["solution"] = build_finding_solution(entry)
+            findings.append(entry)
+
+        asset_conditions = [Asset.org_id == org_id]
+        if scan is not None:
+            target = scan["target"].strip().lower()
+            asset_conditions.append(
+                or_(func.lower(Asset.hostname) == target, func.lower(Asset.hostname).endswith(f".{target}"))
             )
 
         asset_rows = list(
             session.scalars(
                 select(Asset)
-                .where(Asset.org_id == org_id)
+                .where(*asset_conditions)
                 .order_by(desc(Asset.risk_score))
                 .limit(50)
             )
@@ -206,18 +305,23 @@ def _collect(org_id: uuid.UUID, options: dict[str, Any]) -> dict[str, Any]:
         ]
 
         asset_total = (
-            session.scalar(select(func.count(Asset.id)).where(Asset.org_id == org_id)) or 0
+            session.scalar(select(func.count(Asset.id)).where(*asset_conditions)) or 0
         )
 
     by_severity = {s.value: 0 for s in Severity}
     for f in findings:
         by_severity[f["severity"].value] += 1
 
+    roadmap = build_remediation_roadmap(findings)
+    hardening_checklist = build_hardening_checklist(assets, findings)
+
     return {
         "org": org_data,
         "scan": scan,
         "assets": assets,
         "findings": findings,
+        "roadmap": roadmap,
+        "hardening_checklist": hardening_checklist,
         "stats": {
             "assets": asset_total,
             "open": len(findings),
@@ -257,6 +361,8 @@ def _render_json(data: dict[str, Any], path: str) -> int:
         "scan": data["scan"],
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "statistics": data["stats"],
+        "remediation_roadmap": data["roadmap"],
+        "hardening_checklist": data["hardening_checklist"],
         "assets": data["assets"],
         "findings": [
             {**f, "severity": f["severity"].value, "status": f["status"].value}
@@ -272,18 +378,46 @@ def _render_csv(data: dict[str, Any], path: str) -> int:
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(
-        ["severity", "cvss", "cve", "asset", "title", "status", "remediation", "first_seen"]
+        [
+            "priority",
+            "sla_window",
+            "severity",
+            "cvss",
+            "cve",
+            "asset",
+            "source",
+            "title",
+            "status",
+            "remediation",
+            "containment",
+            "remediation_steps",
+            "hardening_controls",
+            "verification_steps",
+            "evidence",
+            "references",
+            "first_seen",
+        ]
     )
     for f in data["findings"]:
+        sol = f["solution"]
         writer.writerow(
             [
+                sol["priority"],
+                sol["sla_window"],
                 f["severity"].value,
                 f["cvss_score"] or "",
                 f["cve_id"] or "",
                 f["asset_hostname"] or "",
+                f.get("source") or "",
                 f["title"],
                 f["status"].value,
-                (f["remediation"] or "").replace("\n", " "),
+                (sol["summary"] or "").replace("\n", " "),
+                sol["containment"],
+                " | ".join(sol["steps"]),
+                " | ".join(sol["hardening"]),
+                " | ".join(sol["verification"]),
+                " | ".join(sol["evidence_items"]),
+                " | ".join(f.get("references") or []),
                 f["first_seen"] or "",
             ]
         )

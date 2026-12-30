@@ -6,22 +6,40 @@
  */
 
 import type {
+  ApiKey,
+  ApiKeyCreate,
+  ApiKeyCreated,
   Asset,
   AssetQuery,
   AssetStats,
   AssetSummary,
+  AuditLogEntry,
+  AuditQuery,
   Dashboard,
   DomainClaim,
   DomainClaimList,
+  DomainVerifyMethod,
   DomainVerifyResult,
   Finding,
+  FindingComment,
   FindingQuery,
   FindingStats,
   FindingUpdate,
   GraphQuery,
   GraphResponse,
+  InvitationCreate,
   InvitePayload,
+  JiraConfig,
+  JiraConfigInput,
   Message,
+  MfaBackupCodes,
+  MfaChallenge,
+  MfaSetup,
+  NotificationChannel,
+  NotificationChannelCreate,
+  NotificationChannelUpdate,
+  OrgInvitation,
+  OrgInvitationCreated,
   Organisation,
   Paginated,
   RegisterPayload,
@@ -35,8 +53,12 @@ import type {
   ScheduleCreate,
   ScheduleList,
   ScheduleUpdate,
+  SsoAuthorizeResponse,
+  SsoProviderConfig,
+  SsoProviderConfigInput,
   TokenPair,
   User,
+  UserRole,
 } from "./types";
 
 export const API_BASE =
@@ -178,12 +200,12 @@ async function refreshAccessToken(): Promise<boolean> {
 
   refreshInFlight = (async () => {
     const refresh = tokens.refresh();
-    if (!refresh) return false;
     try {
       const response = await fetch(`${API_BASE}/api/auth/refresh`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refresh }),
+        body: JSON.stringify(refresh ? { refresh_token: refresh } : {}),
       });
       if (!response.ok) return false;
       tokens.set((await response.json()) as TokenPair);
@@ -248,6 +270,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   try {
     response = await fetch(`${API_BASE}${path}`, {
       method,
+      credentials: "include",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
@@ -280,10 +303,17 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 export const api = {
   auth: {
-    login(email: string, password: string) {
-      return request<TokenPair>("/api/auth/login", {
+    login(email: string, password: string, mfa_code?: string) {
+      return request<TokenPair | MfaChallenge>("/api/auth/login", {
         method: "POST",
-        body: { email, password },
+        body: mfa_code ? { email, password, mfa_code } : { email, password },
+        anonymous: true,
+      });
+    },
+    verifyMfaLogin(mfa_token: string, code: string) {
+      return request<TokenPair>("/api/auth/login/mfa", {
+        method: "POST",
+        body: { mfa_token, code },
         anonymous: true,
       });
     },
@@ -297,8 +327,20 @@ export const api = {
     me(signal?: AbortSignal) {
       return request<User>("/api/auth/me", { signal });
     },
+    deleteMe(current_password: string) {
+      return request<Message>("/api/auth/me", {
+        method: "DELETE",
+        body: { current_password },
+      });
+    },
     organisation(signal?: AbortSignal) {
       return request<Organisation>("/api/auth/organisation", { signal });
+    },
+    deleteOrganisation(current_password: string, confirm_org_name: string) {
+      return request<Message>("/api/auth/organisation", {
+        method: "DELETE",
+        body: { current_password, confirm_org_name },
+      });
     },
     changePassword(current_password: string, new_password: string) {
       return request<Message>("/api/auth/password", {
@@ -306,24 +348,136 @@ export const api = {
         body: { current_password, new_password },
       });
     },
+    forgotPassword(email: string) {
+      return request<Message>("/api/auth/password/forgot", {
+        method: "POST",
+        body: { email },
+        anonymous: true,
+      });
+    },
+    resetPassword(token: string, new_password: string) {
+      return request<Message>("/api/auth/password/reset", {
+        method: "POST",
+        body: { token, new_password },
+        anonymous: true,
+      });
+    },
+    mfa: {
+      setup() {
+        return request<MfaSetup>("/api/auth/mfa/setup", { method: "POST" });
+      },
+      enable(code: string) {
+        return request<MfaBackupCodes>("/api/auth/mfa/enable", {
+          method: "POST",
+          body: { code },
+        });
+      },
+      disable(current_password: string, code: string) {
+        return request<Message>("/api/auth/mfa/disable", {
+          method: "POST",
+          body: { current_password, code },
+        });
+      },
+      rotateBackupCodes(code: string) {
+        return request<MfaBackupCodes>("/api/auth/mfa/backup-codes", {
+          method: "POST",
+          body: { code },
+        });
+      },
+    },
+    apiKeys: {
+      list(signal?: AbortSignal) {
+        return request<ApiKey[]>("/api/auth/api-keys", { signal });
+      },
+      create(payload: ApiKeyCreate) {
+        return request<ApiKeyCreated>("/api/auth/api-keys", {
+          method: "POST",
+          body: payload,
+        });
+      },
+      revoke(keyId: string) {
+        return request<Message>(`/api/auth/api-keys/${keyId}`, { method: "DELETE" });
+      },
+    },
+    invitations: {
+      list(signal?: AbortSignal) {
+        return request<OrgInvitation[]>("/api/auth/invitations", { signal });
+      },
+      create(payload: InvitationCreate) {
+        return request<OrgInvitationCreated>("/api/auth/invitations", {
+          method: "POST",
+          body: payload,
+        });
+      },
+      revoke(inviteId: string) {
+        return request<Message>(`/api/auth/invitations/${inviteId}`, { method: "DELETE" });
+      },
+      accept(token: string, password: string, full_name?: string | null) {
+        return request<TokenPair>("/api/auth/invitations/accept", {
+          method: "POST",
+          body: { token, password, full_name: full_name || null },
+          anonymous: true,
+        });
+      },
+    },
     /**
      * Revoke a refresh session server-side. Called before the client clears
      * its own copies, so a stolen token cannot be replayed after sign-out.
      * Anonymous: the access token may already be dead, and the endpoint
      * authenticates by the refresh token itself.
      */
-    logout(refresh_token: string) {
+    logout(refresh_token?: string | null) {
       return request<Message>("/api/auth/logout", {
         method: "POST",
-        body: { refresh_token },
+        body: refresh_token ? { refresh_token } : {},
         anonymous: true,
       });
+    },
+    sso: {
+      check(emailOrDomain: string) {
+        return request<{ enabled: boolean; provider_name: string | null }>(
+          `/api/auth/sso/check${buildQuery({ email_or_domain: emailOrDomain })}`,
+          { anonymous: true },
+        );
+      },
+      authorize(emailOrDomain: string, redirectUri?: string) {
+        return request<SsoAuthorizeResponse>("/api/auth/sso/authorize", {
+          method: "POST",
+          body: { email_or_domain: emailOrDomain, redirect_uri: redirectUri },
+          anonymous: true,
+        });
+      },
+      callback(code: string, state: string, redirectUri?: string) {
+        return request<TokenPair>("/api/auth/sso/callback", {
+          method: "POST",
+          body: { code, state, redirect_uri: redirectUri },
+          anonymous: true,
+        });
+      },
+      getConfig(signal?: AbortSignal) {
+        return request<SsoProviderConfig | null>("/api/auth/sso/config", { signal });
+      },
+      saveConfig(payload: SsoProviderConfigInput) {
+        return request<SsoProviderConfig>("/api/auth/sso/config", {
+          method: "PUT",
+          body: payload,
+        });
+      },
+      deleteConfig() {
+        return request<Message>("/api/auth/sso/config", { method: "DELETE" });
+      },
     },
     users(signal?: AbortSignal) {
       return request<User[]>("/api/auth/users", { signal });
     },
     invite(payload: InvitePayload) {
       return request<User>("/api/auth/users", { method: "POST", body: payload });
+    },
+    updateUserRole(userId: string, role: UserRole) {
+      return request<User>(`/api/auth/users/${userId}/role`, {
+        method: "PATCH",
+        body: { role },
+      });
     },
     removeUser(userId: string) {
       return request<Message>(`/api/auth/users/${userId}`, { method: "DELETE" });
@@ -366,11 +520,11 @@ export const api = {
           body: { domain },
         });
       },
-      /** Query DNS and, if the record is there, grant scanning authority. */
-      verify(claimId: string) {
+      /** Verify domain ownership via DNS TXT or HTTPS .well-known file. */
+      verify(claimId: string, method: DomainVerifyMethod = "dns") {
         return request<DomainVerifyResult>(
           `/api/auth/organisation/domains/${claimId}/verify`,
-          { method: "POST" },
+          { method: "POST", body: { method } },
         );
       },
       /** Revokes scanning authority for that domain immediately. */
@@ -431,6 +585,79 @@ export const api = {
     remove(id: string) {
       return request<Message>(`/api/findings/${id}`, { method: "DELETE" });
     },
+    exportToJira(id: string, force = false) {
+      return request<Finding>(`/api/findings/${id}/jira${buildQuery({ force: force ? "true" : undefined })}`, {
+        method: "POST",
+      });
+    },
+    comments: {
+      list(findingId: string, signal?: AbortSignal) {
+        return request<FindingComment[]>(`/api/findings/${findingId}/comments`, { signal });
+      },
+      create(findingId: string, body: string) {
+        return request<FindingComment>(`/api/findings/${findingId}/comments`, {
+          method: "POST",
+          body: { body },
+        });
+      },
+      remove(findingId: string, commentId: string) {
+        return request<Message>(`/api/findings/${findingId}/comments/${commentId}`, {
+          method: "DELETE",
+        });
+      },
+    },
+  },
+
+  alerts: {
+    list(signal?: AbortSignal) {
+      return request<NotificationChannel[]>("/api/alerts/channels", { signal });
+    },
+    create(payload: NotificationChannelCreate) {
+      return request<NotificationChannel>("/api/alerts/channels", {
+        method: "POST",
+        body: payload,
+      });
+    },
+    update(id: string, patch: NotificationChannelUpdate) {
+      return request<NotificationChannel>(`/api/alerts/channels/${id}`, {
+        method: "PATCH",
+        body: patch,
+      });
+    },
+    test(id: string) {
+      return request<Message>(`/api/alerts/channels/${id}/test`, { method: "POST" });
+    },
+    remove(id: string) {
+      return request<Message>(`/api/alerts/channels/${id}`, { method: "DELETE" });
+    },
+  },
+
+  integrations: {
+    jira: {
+      get(signal?: AbortSignal) {
+        return request<JiraConfig | null>("/api/integrations/jira", { signal });
+      },
+      save(payload: JiraConfigInput) {
+        return request<JiraConfig>("/api/integrations/jira", {
+          method: "PUT",
+          body: payload,
+        });
+      },
+      test() {
+        return request<Message>("/api/integrations/jira/test", { method: "POST" });
+      },
+      remove() {
+        return request<Message>("/api/integrations/jira", { method: "DELETE" });
+      },
+    },
+  },
+
+  audit: {
+    list(query: AuditQuery = {}, signal?: AbortSignal) {
+      return request<Paginated<AuditLogEntry>>(`/api/audit-logs${buildQuery(query as Query)}`, {
+        signal,
+      });
+    },
   },
 
   scans: {
@@ -456,6 +683,9 @@ export const api = {
     },
     create(target: string, config: Partial<ScanConfig>) {
       return request<Scan>("/api/scans", { method: "POST", body: { target, config } });
+    },
+    sandbox() {
+      return request<Scan>("/api/scans/sandbox", { method: "POST" });
     },
     cancel(id: string) {
       return request<Scan>(`/api/scans/${id}/cancel`, { method: "POST" });
@@ -515,6 +745,7 @@ export const api = {
      */
     async download(report: Report): Promise<void> {
       const response = await fetch(`${API_BASE}/api/reports/${report.id}/download`, {
+        credentials: "include",
         headers: { Authorization: `Bearer ${tokens.access() ?? ""}` },
       });
       if (!response.ok) throw await toApiError(response);

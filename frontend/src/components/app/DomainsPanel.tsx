@@ -29,14 +29,38 @@ import { Chip, DomainStatusBadge } from "@/components/ui/Badge";
 import { Button, IconButton } from "@/components/ui/Button";
 import { DetailRow, Panel } from "@/components/ui/Card";
 import { EmptyState, ErrorState, NoDataArt } from "@/components/ui/EmptyState";
-import { Input } from "@/components/ui/Input";
+import { Input, ToggleGroup } from "@/components/ui/Input";
 import { ConfirmModal } from "@/components/ui/Modal";
 import { Mono } from "@/components/ui/Mono";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { ApiError, api } from "@/lib/api";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { useQuery } from "@/lib/hooks";
-import type { DomainClaim, DomainClaimList } from "@/lib/types";
+import type { DomainClaim, DomainClaimList, DomainVerifyMethod } from "@/lib/types";
+
+const PAAS_HOST_SUFFIXES = [
+  ".vercel.app",
+  ".netlify.app",
+  ".github.io",
+  ".pages.dev",
+  ".herokuapp.com",
+  ".onrender.com",
+  ".fly.dev",
+  ".railway.app",
+  ".web.app",
+  ".firebaseapp.com",
+];
+
+function prefersHttpVerification(claim: DomainClaim): DomainVerifyMethod {
+  if (claim.verification_method === "http") return "http";
+  const host = claim.domain.toLowerCase();
+  return PAAS_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix)) ? "http" : "dns";
+}
+
+const METHOD_OPTIONS: { value: DomainVerifyMethod; label: string }[] = [
+  { value: "dns", label: "DNS TXT" },
+  { value: "http", label: "HTTPS / SPA" },
+];
 
 export function DomainsPanel() {
   const { hasRole } = useAuth();
@@ -95,7 +119,7 @@ function DomainsPanelBody() {
       const claim = await api.auth.domains.add(value);
       setDomain("");
       claims.reload();
-      toast(`${claim.domain} claimed — publish the DNS record below, then verify`, "success");
+      toast(`${claim.domain} claimed — publish the DNS record or HTTPS file below, then verify`, "success");
     } catch (caught) {
       setAddError(
         caught instanceof ApiError
@@ -108,10 +132,10 @@ function DomainsPanelBody() {
   }, [domain, claims, toast]);
 
   const verify = useCallback(
-    async (claim: DomainClaim) => {
+    async (claim: DomainClaim, method: DomainVerifyMethod) => {
       setVerifying(claim.id);
       try {
-        const result = await api.auth.domains.verify(claim.id);
+        const result = await api.auth.domains.verify(claim.id, method);
         if (result.verified) {
           // The org's granted scope just changed, and the Organisation panel
           // renders it from the cached auth context. Without this the summary
@@ -122,7 +146,7 @@ function DomainsPanelBody() {
           // "no record", "wrong value" and "lookup timed out" send the user to
           // three different places, so the server's own wording is passed
           // through rather than collapsed into "verification failed".
-          toast(result.detail ?? "The DNS record was not found.", "error");
+          toast(result.detail ?? "The verification challenge was not found.", "error");
         }
         claims.reload();
       } catch (caught) {
@@ -157,10 +181,11 @@ function DomainsPanelBody() {
   }, [pendingRemove, claims, refreshUser, toast]);
 
   return (
-    <Panel
-      title="Scanning scope"
-      subtitle="Proof of ownership, checked in DNS. A scan is refused against anything not listed here."
-      action={
+    <section id="scanning-scope" className="scroll-mt-4">
+      <Panel
+        title="Scanning scope"
+        subtitle="Proof of ownership via DNS TXT or an HTTPS .well-known file. A scan is refused against anything not listed here."
+        action={
         <IconButton
           aria-label="Refresh domain claims"
           size="sm"
@@ -242,7 +267,7 @@ function DomainsPanelBody() {
                 claim={claim}
                 canWrite={canWrite}
                 verifying={verifying === claim.id}
-                onVerify={() => void verify(claim)}
+                onVerify={(method) => void verify(claim, method)}
                 onRemove={() => setPendingRemove(claim)}
               />
             ))}
@@ -269,11 +294,12 @@ function DomainsPanelBody() {
         }
         confirmLabel="Remove domain"
       />
-    </Panel>
+      </Panel>
+    </section>
   );
 }
 
-/** One claim: its state, the record still to publish, and what to do next. */
+/** One claim: its state, the DNS/HTTPS challenge still to publish, and what to do next. */
 function ClaimRow({
   claim,
   canWrite,
@@ -284,10 +310,11 @@ function ClaimRow({
   claim: DomainClaim;
   canWrite: boolean;
   verifying: boolean;
-  onVerify: () => void;
+  onVerify: (method: DomainVerifyMethod) => void;
   onRemove: () => void;
 }) {
   const verified = claim.status === "verified";
+  const [method, setMethod] = useState<DomainVerifyMethod>(() => prefersHttpVerification(claim));
 
   return (
     <li className="rounded border border-border bg-surface px-3 py-2.5">
@@ -295,13 +322,16 @@ function ClaimRow({
         <span className="flex min-w-0 items-center gap-2">
           <Mono className="truncate text-sm">{claim.domain}</Mono>
           <DomainStatusBadge status={claim.status} />
+          {verified ? (
+            <Chip>{claim.verification_method === "http" ? "HTTPS" : "DNS"}</Chip>
+          ) : null}
         </span>
         {canWrite ? (
           <span className="flex shrink-0 items-center gap-1.5">
             {verified ? null : (
-              <Button size="sm" onClick={onVerify} busy={verifying}>
+              <Button size="sm" onClick={() => onVerify(method)} busy={verifying}>
                 <RefreshIcon />
-                Check DNS
+                {method === "http" ? "Check HTTPS / meta" : "Check DNS"}
               </Button>
             )}
             <IconButton
@@ -322,31 +352,60 @@ function ClaimRow({
         </p>
       ) : (
         <>
-          {/*
-            The apex record is offered alongside the dedicated one because
-            several DNS panels make underscore-prefixed labels awkward. Both are
-            accepted; publishing either one is enough, so the copy says so
-            rather than implying both are required.
-          */}
-          <p className="mt-2 text-xs leading-relaxed text-muted">
-            Publish <span className="font-medium text-text">either</span> of these TXT records at
-            your DNS provider, then press Check DNS. Propagation is usually quick but can take
-            longer than the TTL suggests.
-          </p>
-          <dl className="mt-1.5 divide-y divide-border">
-            <RecordRow
-              label="Record"
-              name={claim.record_name}
-              value={claim.record_value}
-              hint="Under our own label, so the bare value is enough."
-            />
-            <RecordRow
-              label="Or on the apex"
-              name={claim.apex_record_name}
-              value={claim.apex_record_value}
-              hint="For providers that will not create underscore labels."
-            />
-          </dl>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <ToggleGroup value={method} options={METHOD_OPTIONS} onValueChange={setMethod} />
+            <span className="text-xs text-muted">
+              {method === "http"
+                ? "Recommended for Vercel, Netlify, and hosted subdomains without DNS access."
+                : "Recommended for root domains where you control DNS records."}
+            </span>
+          </div>
+
+          {method === "dns" ? (
+            <>
+              {/*
+                The apex record is offered alongside the dedicated one because
+                several DNS panels make underscore-prefixed labels awkward. Both are
+                accepted; publishing either one is enough, so the copy says so
+                rather than implying both are required.
+              */}
+              <p className="mt-2 text-xs leading-relaxed text-muted">
+                Publish <span className="font-medium text-text">either</span> of these TXT records at
+                your DNS provider, then press Check DNS. Propagation is usually quick but can take
+                longer than the TTL suggests.
+              </p>
+              <dl className="mt-1.5 divide-y divide-border">
+                <RecordRow
+                  label="Record"
+                  name={claim.record_name}
+                  value={claim.record_value}
+                  hint="Under our own label, so the bare value is enough."
+                />
+                <RecordRow
+                  label="Or on the apex"
+                  name={claim.apex_record_name}
+                  value={claim.apex_record_value}
+                  hint="For providers that will not create underscore labels."
+                />
+              </dl>
+            </>
+          ) : (
+            <>
+              <p className="mt-2 text-xs leading-relaxed text-muted">
+                Verify via <span className="font-medium text-text">either</span> a static{" "}
+                <Mono className="text-xs">.well-known</Mono> file or an HTML{" "}
+                <Mono className="text-xs">&lt;meta&gt;</Mono> tag in your app&apos;s{" "}
+                <Mono className="text-xs">&lt;head&gt;</Mono>, then press Check HTTPS / meta.
+              </p>
+              <dl className="mt-1.5 divide-y divide-border">
+                <HttpChallengeRow
+                  domain={claim.domain}
+                  url={claim.well_known_url}
+                  value={claim.well_known_value}
+                />
+              </dl>
+            </>
+          )}
         </>
       )}
 
@@ -391,18 +450,74 @@ function RecordRow({
         <span className="flex flex-col items-end gap-1">
           <span className="flex items-center gap-1.5">
             <Chip>TXT</Chip>
-            <Mono className="break-all text-2xs">{name}</Mono>
+            <Mono className="break-all text-xs">{name}</Mono>
           </span>
           <span className="flex items-center gap-1.5">
-            <Mono muted className="break-all text-2xs">
+            <Mono muted className="break-all text-xs">
               {value}
             </Mono>
             <CopyButton value={value} />
           </span>
-          <span className="text-2xs text-muted">{hint}</span>
+          <span className="text-xs text-muted">{hint}</span>
         </span>
       </DetailRow>
     </div>
+  );
+}
+
+function HttpChallengeRow({
+  domain,
+  url,
+  value,
+}: {
+  domain: string;
+  url: string | null;
+  value: string | null;
+}) {
+  if (!url || !value) return null;
+  const metaTag = `<meta name="surfacewatch-verification" content="${value}" />`;
+
+  return (
+    <>
+      <div className="py-2">
+        <DetailRow label="Static file">
+          <span className="flex flex-col items-end gap-1">
+            <span className="flex items-center gap-1.5">
+              <Chip>HTTPS GET</Chip>
+              <Mono className="break-all text-xs">{url}</Mono>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Mono muted className="break-all text-xs">
+                {value}
+              </Mono>
+              <CopyButton value={value} />
+            </span>
+            <span className="text-xs text-muted">
+              HTTP 200 plain text (put under public/.well-known/surfacewatch-verification.txt).
+            </span>
+          </span>
+        </DetailRow>
+      </div>
+      <div className="py-2">
+        <DetailRow label="Or SPA meta tag">
+          <span className="flex flex-col items-end gap-1">
+            <span className="flex items-center gap-1.5">
+              <Chip>HTML HEAD</Chip>
+              <Mono className="break-all text-xs">https://{domain}/</Mono>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Mono muted className="break-all text-xs">
+                {metaTag}
+              </Mono>
+              <CopyButton value={metaTag} />
+            </span>
+            <span className="text-xs text-muted">
+              Works even when SPA rewrites catch /.well-known paths.
+            </span>
+          </span>
+        </DetailRow>
+      </div>
+    </>
   );
 }
 

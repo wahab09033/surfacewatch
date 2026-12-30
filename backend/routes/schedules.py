@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import func, select
 
 from config import settings
+from core.audit import add_audit_log
 from core.deps import AdminDep, AnalystDep, DbDep
 from core.scoring import OutOfScopeError, assert_in_scope
 from models import Organisation, Scan, ScanCadence, ScanSchedule, ScanStatus
@@ -87,7 +88,9 @@ async def list_schedules(current: AnalystDep, db: DbDep) -> ScheduleList:
     status_code=status.HTTP_201_CREATED,
     summary="Create a recurring scan",
 )
-async def create_schedule(body: ScheduleCreate, current: AdminDep, db: DbDep) -> ScheduleOut:
+async def create_schedule(
+    body: ScheduleCreate, request: Request, current: AdminDep, db: DbDep
+) -> ScheduleOut:
     target = await _authorise_target(db, current.org_id, body.target)
 
     schedule = ScanSchedule(
@@ -104,6 +107,19 @@ async def create_schedule(body: ScheduleCreate, current: AdminDep, db: DbDep) ->
         next_run_at=initial_next_run(body.cadence, body.hour_utc, body.weekday),
     )
     db.add(schedule)
+    await db.flush()
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="schedule.created",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"name": schedule.name, "target": target, "cadence": schedule.cadence.value},
+    )
     await db.commit()
     await db.refresh(schedule)
     return ScheduleOut.from_row(schedule)
@@ -116,7 +132,11 @@ async def get_schedule(schedule_id: uuid.UUID, current: AnalystDep, db: DbDep) -
 
 @router.patch("/{schedule_id}", response_model=ScheduleOut, summary="Update a schedule")
 async def update_schedule(
-    schedule_id: uuid.UUID, body: ScheduleUpdate, current: AdminDep, db: DbDep
+    schedule_id: uuid.UUID,
+    body: ScheduleUpdate,
+    request: Request,
+    current: AdminDep,
+    db: DbDep,
 ) -> ScheduleOut:
     schedule = await _load_schedule(db, schedule_id, current.org_id)
 
@@ -158,6 +178,18 @@ async def update_schedule(
         schedule.cadence, schedule.hour_utc, schedule.weekday, after=utcnow()
     )
 
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="schedule.updated",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"is_enabled": schedule.is_enabled, "cadence": schedule.cadence.value},
+    )
     await db.commit()
     await db.refresh(schedule)
     return ScheduleOut.from_row(schedule)
@@ -165,7 +197,7 @@ async def update_schedule(
 
 @router.post("/{schedule_id}/run", response_model=ScheduleOut, summary="Run a schedule now")
 async def run_schedule_now(
-    schedule_id: uuid.UUID, current: AnalystDep, db: DbDep
+    schedule_id: uuid.UUID, request: Request, current: AnalystDep, db: DbDep
 ) -> ScheduleOut:
     """Queue one scan immediately, without disturbing the cadence.
 
@@ -202,6 +234,18 @@ async def run_schedule_now(
 
     schedule.last_scan_id = scan.id
     schedule.last_run_at = utcnow()
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="schedule.triggered",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"scan_id": str(scan.id), "target": target},
+    )
     await db.commit()
     await db.refresh(schedule)
 
@@ -232,8 +276,22 @@ async def run_schedule_now(
 
 
 @router.delete("/{schedule_id}", response_model=Message, summary="Delete a schedule")
-async def delete_schedule(schedule_id: uuid.UUID, current: AdminDep, db: DbDep) -> Message:
+async def delete_schedule(
+    schedule_id: uuid.UUID, request: Request, current: AdminDep, db: DbDep
+) -> Message:
     schedule = await _load_schedule(db, schedule_id, current.org_id)
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="schedule.deleted",
+        resource_type="schedule",
+        resource_id=schedule.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"name": schedule.name, "target": schedule.target},
+    )
     # Scans it already produced are untouched: they are ordinary rows in
     # ``scans``, and ``last_scan_id`` points the other way, so deleting the
     # schedule cannot take the history with it.

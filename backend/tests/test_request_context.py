@@ -233,6 +233,7 @@ def test_the_app_middleware_order_is_innermost_error_handler_first():
     names = [m.cls.__name__ for m in app.user_middleware]
     assert names == [
         "RequestIdMiddleware",
+        "MetricsMiddleware",
         "SecurityHeadersMiddleware",
         "CORSMiddleware",
         "ErrorHandlingMiddleware",

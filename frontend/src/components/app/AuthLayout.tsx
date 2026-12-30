@@ -29,7 +29,7 @@ export function AuthLayout({
           <Link href="/" className="text-accent" aria-label="SurfaceWatch">
             <Logo size={28} />
           </Link>
-          <h1 className="mt-4 text-lg font-semibold tracking-[-0.01em] text-text">{title}</h1>
+          <h1 className="mt-4 font-display text-2xl font-medium tracking-[-0.015em] text-text">{title}</h1>
           <p className="mt-1 text-sm text-muted">{subtitle}</p>
         </div>
 
@@ -60,10 +60,11 @@ export function FormError({ message }: { message: string | null }) {
 }
 
 /** The backend's password policy, stated up front rather than after a failure. */
-export const PASSWORD_HINT = "At least 12 characters, including a letter and a digit.";
+export const PASSWORD_HINT =
+  "At least 12 characters, including uppercase, lowercase, a number, and a symbol.";
 
 /**
- * Mirrors backend/schemas/auth.py::_validate_password.
+ * Mirrors backend/core/passwords.py::check.
  *
  * Duplicated deliberately: the API stays the authority and re-checks every
  * value, but a round trip to be told "too short" is a poor experience. If the
@@ -74,8 +75,10 @@ export function validatePassword(value: string): string | null {
   // bcrypt truncates past 72 bytes, so the backend rejects longer values
   // outright. Count bytes, not characters — emoji and accents cost more.
   if (new TextEncoder().encode(value).length > 72) return "Password must be at most 72 bytes";
-  if (!/[A-Za-z]/.test(value)) return "Password must contain at least one letter";
-  if (!/\d/.test(value)) return "Password must contain at least one digit";
+  if (!/[A-Z]/.test(value)) return "Password must contain at least one uppercase letter";
+  if (!/[a-z]/.test(value)) return "Password must contain at least one lowercase letter";
+  if (!/\d/.test(value)) return "Password must contain at least one number";
+  if (!/[^A-Za-z0-9\s]/.test(value)) return "Password must contain at least one symbol";
   return null;
 }
 

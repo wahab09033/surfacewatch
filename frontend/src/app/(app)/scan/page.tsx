@@ -9,10 +9,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 
-import { RefreshIcon, ScanIcon, StopIcon, TrashIcon } from "@/components/app/icons";
+import { RefreshIcon, ReportsIcon, ScanIcon, StopIcon, TrashIcon } from "@/components/app/icons";
 import { Chip, ScanStatusBadge } from "@/components/ui/Badge";
 import { Button, IconButton } from "@/components/ui/Button";
+import { buttonClass } from "@/components/ui/buttonStyles";
 import { PageHeader, Panel } from "@/components/ui/Card";
 import { EmptyState, ErrorState, NoScansArt } from "@/components/ui/EmptyState";
 import { Checkbox, Input, Select, Toggle } from "@/components/ui/Input";
@@ -36,9 +38,12 @@ export default function ScanPage() {
   const [customPorts, setCustomPorts] = useState("");
   const [passiveOnly, setPassiveOnly] = useState(false);
   const [includeWildcards, setIncludeWildcards] = useState(false);
+  const [enableTakeoverChecks, setEnableTakeoverChecks] = useState(true);
+  const [enableHttpChecks, setEnableHttpChecks] = useState(true);
   const [maxSubdomains, setMaxSubdomains] = useState("500");
 
   const [starting, setStarting] = useState(false);
+  const [sandboxStarting, setSandboxStarting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   /** The scan whose stream is on screen. Set on launch, or by clicking history. */
@@ -117,6 +122,8 @@ export default function ScanPage() {
         ports,
         passive_only: passiveOnly,
         include_wildcards: includeWildcards,
+        enable_takeover_checks: enableTakeoverChecks,
+        enable_http_checks: enableHttpChecks,
         max_subdomains: Math.min(Math.max(Number(maxSubdomains) || 500, 1), 10_000),
       });
       setWatchedId(scan.id);
@@ -128,6 +135,21 @@ export default function ScanPage() {
       );
     } finally {
       setStarting(false);
+    }
+  }
+
+  async function launchSandbox() {
+    setFormError(null);
+    setSandboxStarting(true);
+    try {
+      const scan = await api.scans.sandbox();
+      setWatchedId(scan.id);
+      toast(`Sandbox lab scan queued (${scan.target})`, "success");
+      history.reload();
+    } catch (caught) {
+      toast(caught instanceof ApiError ? caught.message : "Could not start sandbox scan.", "error");
+    } finally {
+      setSandboxStarting(false);
     }
   }
 
@@ -251,6 +273,16 @@ export default function ScanPage() {
 
               <div className="flex flex-col gap-2.5 border-t border-border pt-4">
                 <Checkbox
+                  checked={enableTakeoverChecks}
+                  onChange={setEnableTakeoverChecks}
+                  label="Subdomain takeover checks (dangling CNAMEs)"
+                />
+                <Checkbox
+                  checked={enableHttpChecks}
+                  onChange={setEnableHttpChecks}
+                  label="Lightweight HTTP checks (CORS, cookies, .git/.env)"
+                />
+                <Checkbox
                   checked={passiveOnly}
                   onChange={setPassiveOnly}
                   label="Passive only — no traffic to the target"
@@ -268,6 +300,14 @@ export default function ScanPage() {
                   className="rounded border border-sev-critical-bg bg-sev-critical-bg px-3 py-2 text-sm text-sev-critical-fg"
                 >
                   {formError}
+                  {formError.includes("verified domains") || formError.includes("Add and verify") ? (
+                    <Link
+                      href="/settings#scanning-scope"
+                      className="ml-1.5 inline-block font-medium underline underline-offset-2"
+                    >
+                      Verify domain in Settings
+                    </Link>
+                  ) : null}
                 </p>
               ) : null}
 
@@ -276,12 +316,33 @@ export default function ScanPage() {
                 size="lg"
                 fullWidth
                 busy={starting}
-                disabled={target.trim().length < 3}
+                disabled={target.trim().length < 3 || sandboxStarting}
                 onClick={() => void launch()}
               >
                 <ScanIcon />
                 Start scan
               </Button>
+
+              <div className="border-t border-border pt-4">
+                <p className="text-xs font-medium text-text">Authorized Sandbox Lab</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted">
+                  Test all 5 Celery stages, live WebSocket streaming, CVE/takeover findings, and
+                  reports on isolated <Mono className="text-xs">lab.democorp.example</Mono> with zero
+                  external network traffic.
+                </p>
+                <div className="mt-2.5">
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    fullWidth
+                    busy={sandboxStarting}
+                    disabled={starting}
+                    onClick={() => void launchSandbox()}
+                  >
+                    Run Sandbox Lab Scan
+                  </Button>
+                </div>
+              </div>
             </div>
           </Panel>
         </div>
@@ -335,32 +396,37 @@ export default function ScanPage() {
                         className="min-w-0 flex-1 text-left"
                         title={active ? "Watch this scan" : "Replay this scan's log"}
                       >
-                        <Hostname
-                          value={scan.target}
-                          truncate
-                          className="underline decoration-border underline-offset-2 hover:decoration-accent"
-                        />
+                        <div className="flex items-center gap-2">
+                          <Hostname
+                            value={scan.target}
+                            truncate
+                            className="underline decoration-border underline-offset-2 hover:decoration-accent"
+                          />
+                          {(scan.config as { sandbox?: boolean } | null)?.sandbox ? (
+                            <Chip>SANDBOX</Chip>
+                          ) : null}
+                        </div>
                         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                           <span title={formatDateTime(scan.created_at)}>{formatRelative(scan.created_at)}</span>
                           <span aria-hidden="true">·</span>
-                          <Mono muted className="text-2xs">
+                          <Mono muted className="text-xs">
                             {scan.assets_discovered} {pluralise(scan.assets_discovered, "asset")}
                           </Mono>
                           <span aria-hidden="true">·</span>
-                          <Mono muted className="text-2xs">
+                          <Mono muted className="text-xs">
                             {scan.findings_count} {pluralise(scan.findings_count, "finding")}
                           </Mono>
                           {scan.duration_seconds !== null ? (
                             <>
                               <span aria-hidden="true">·</span>
-                              <Mono muted className="text-2xs">
+                              <Mono muted className="text-xs">
                                 {formatDuration(scan.duration_seconds)}
                               </Mono>
                             </>
                           ) : null}
                         </span>
                         {scan.error ? (
-                          <span className="mt-1 block text-xs text-accent">{scan.error}</span>
+                          <span className="mt-1 block text-xs text-destructive">{scan.error}</span>
                         ) : null}
                       </button>
 
@@ -486,6 +552,12 @@ function LiveTerminal({
         watchedId ? (
           <div className="flex items-center gap-2">
             {status ? <ScanStatusBadge status={status} /> : null}
+            {status === "completed" ? (
+              <Link href="/reports" className={buttonClass("secondary", "sm")}>
+                <ReportsIcon />
+                Reports
+              </Link>
+            ) : null}
             {active ? (
               <Button size="sm" variant="danger" onClick={onCancel}>
                 <StopIcon />
@@ -513,15 +585,15 @@ function LiveTerminal({
                   style={{ width: `${Math.min(Math.max(stream.progress, 0), 100)}%` }}
                 />
               </div>
-              <Mono muted className="shrink-0 text-2xs">
+              <Mono muted className="shrink-0 text-xs">
                 {Math.round(stream.progress)}%
               </Mono>
             </div>
             <Chip>{stream.stage ? titleCase(stream.stage) : "—"}</Chip>
-            <Mono muted className="text-2xs">
+            <Mono muted className="text-xs">
               {stream.assetsDiscovered} {pluralise(stream.assetsDiscovered, "asset")}
             </Mono>
-            <Mono muted className="text-2xs">
+            <Mono muted className="text-xs">
               {stream.findingsCount} {pluralise(stream.findingsCount, "finding")}
             </Mono>
             <ConnectionDot state={stream.connection} />
@@ -551,7 +623,7 @@ function LiveTerminal({
             ) : (
               <ol className="flex flex-col gap-0.5">
                 {stream.lines.map((line) => (
-                  <li key={line.key} className="flex gap-2.5 font-mono text-[0.75rem] leading-relaxed">
+                  <li key={line.key} className="flex gap-2.5 font-mono text-xs leading-relaxed">
                     <span className="shrink-0 tabular text-muted">{formatClock(line.timestamp)}</span>
                     {line.stage ? (
                       <span className="hidden shrink-0 text-muted sm:inline">[{line.stage}]</span>
@@ -566,7 +638,7 @@ function LiveTerminal({
           </div>
 
           <div className="flex items-center justify-between gap-3 border-t border-border px-3 py-2">
-            <Mono muted className="text-2xs">
+            <Mono muted className="text-xs">
               {stream.lines.length} {pluralise(stream.lines.length, "line")}
             </Mono>
             <div className="flex items-center gap-2">
@@ -600,14 +672,14 @@ function ConnectionDot({ state }: { state: ReturnType<typeof useScanStream>["con
     state === "open" ? "Live" : state === "connecting" ? "Connecting" : state === "error" ? "Disconnected" : state === "closed" ? "Ended" : "Idle";
 
   return (
-    <span className="flex items-center gap-1.5 text-2xs text-muted">
+    <span className="flex items-center gap-1.5 text-xs text-muted">
       <span
         aria-hidden="true"
         className={cn(
           "h-1.5 w-1.5 rounded-full",
           state === "open" && "bg-ok-fg motion-safe:animate-pulse",
           state === "connecting" && "bg-warn-fg",
-          state === "error" && "bg-accent",
+          state === "error" && "bg-destructive",
           (state === "closed" || state === "idle") && "bg-muted",
         )}
       />

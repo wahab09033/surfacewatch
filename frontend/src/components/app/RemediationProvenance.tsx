@@ -91,12 +91,12 @@ export function RemediationProvenanceNote({
       <div className="flex flex-wrap items-center gap-1.5">
         <RemediationSourceChip provenance={provenance} />
         {provenance.model ? (
-          <span className="font-mono text-2xs text-muted">{provenance.model}</span>
+          <span className="font-mono text-xs text-muted">{provenance.model}</span>
         ) : null}
         {provenance.confidence && provenance.confidence !== "high" ? (
           <span
             className={cn(
-              "inline-flex items-center rounded border px-1.5 py-0.5 text-2xs font-medium leading-4",
+              "inline-flex items-center rounded border px-1.5 py-0.5 text-xs font-medium leading-4",
               CONFIDENCE_TINT[provenance.confidence],
             )}
           >
@@ -114,7 +114,7 @@ export function RemediationProvenanceNote({
 
       {provenance.uncertain.length > 0 ? (
         <div className="mt-2 border-t border-border pt-2">
-          <h5 className="text-2xs font-medium uppercase tracking-wide text-muted">
+          <h5 className="text-xs font-medium uppercase tracking-wide text-muted">
             Could not be determined
           </h5>
           <ul className="mt-1 flex flex-col gap-1">

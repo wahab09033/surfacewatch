@@ -1,5 +1,29 @@
 """API routers."""
 
-from routes import assets, auth, findings, reports, scans
+from routes import (
+    alerts,
+    assets,
+    audit,
+    auth,
+    domains,
+    findings,
+    integrations,
+    reports,
+    scans,
+    schedules,
+    sso,
+)
 
-__all__ = ["assets", "auth", "findings", "reports", "scans"]
+__all__ = [
+    "alerts",
+    "assets",
+    "audit",
+    "auth",
+    "domains",
+    "findings",
+    "integrations",
+    "reports",
+    "scans",
+    "schedules",
+    "sso",
+]

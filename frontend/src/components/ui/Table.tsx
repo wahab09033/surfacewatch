@@ -60,7 +60,7 @@ export function TH({
       style={width ? { width } : undefined}
       aria-sort={sortable ? (active ? (direction === "asc" ? "ascending" : "descending") : "none") : undefined}
       className={cn(
-        "whitespace-nowrap px-3 py-2 text-2xs font-medium uppercase tracking-wide text-muted",
+        "whitespace-nowrap px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted",
         align === "left" && "text-left",
         align === "right" && "text-right",
         align === "center" && "text-center",

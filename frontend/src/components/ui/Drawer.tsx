@@ -142,7 +142,7 @@ export function DrawerSection({
   return (
     <section className={cn("py-3 first:pt-0", className)}>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-2xs font-medium uppercase tracking-wide text-muted">{title}</h3>
+        <h3 className="text-xs font-medium uppercase tracking-wide text-muted">{title}</h3>
         {action}
       </div>
       {children}

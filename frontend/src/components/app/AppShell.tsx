@@ -16,10 +16,12 @@ import { cn } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
 
 import { useAuth } from "../providers/AuthProvider";
+import { MotionViewFade } from "../providers/MotionProvider";
 import { useTheme } from "../providers/ThemeProvider";
 import { ConfirmModal } from "../ui/Modal";
 import {
   AssetsIcon,
+  AuditIcon,
   CollapseIcon,
   DashboardIcon,
   FindingsIcon,
@@ -35,13 +37,14 @@ import {
 } from "./icons";
 
 const NAV = [
-  { href: "/dashboard", label: "Dashboard", Icon: DashboardIcon },
-  { href: "/assets", label: "Assets", Icon: AssetsIcon },
-  { href: "/scan", label: "Scan", Icon: ScanIcon },
-  { href: "/schedules", label: "Schedules", Icon: ScheduleIcon },
-  { href: "/findings", label: "Findings", Icon: FindingsIcon },
-  { href: "/reports", label: "Reports", Icon: ReportsIcon },
-  { href: "/settings", label: "Settings", Icon: SettingsIcon },
+  { href: "/dashboard", label: "Dashboard", Icon: DashboardIcon, adminOnly: false },
+  { href: "/assets", label: "Assets", Icon: AssetsIcon, adminOnly: false },
+  { href: "/scan", label: "Scan", Icon: ScanIcon, adminOnly: false },
+  { href: "/schedules", label: "Schedules", Icon: ScheduleIcon, adminOnly: false },
+  { href: "/findings", label: "Findings", Icon: FindingsIcon, adminOnly: false },
+  { href: "/reports", label: "Reports", Icon: ReportsIcon, adminOnly: false },
+  { href: "/audit", label: "Audit log", Icon: AuditIcon, adminOnly: true },
+  { href: "/settings", label: "Settings", Icon: SettingsIcon, adminOnly: false },
 ] as const;
 
 const SIDEBAR_KEY = "sw.sidebar.collapsed";
@@ -67,7 +70,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onOpenMobile={() => setMobileOpen(true)} />
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-5 sm:px-6 sm:py-6">
+          <MotionViewFade viewKey={pathname}>{children}</MotionViewFade>
+        </main>
       </div>
     </div>
   );
@@ -85,7 +90,8 @@ function Sidebar({
   onCloseMobile: () => void;
 }) {
   const pathname = usePathname();
-  const { organisation } = useAuth();
+  const { organisation, hasRole } = useAuth();
+  const navItems = NAV.filter((item) => !item.adminOnly || hasRole("admin"));
 
   return (
     <>
@@ -125,7 +131,7 @@ function Sidebar({
 
         <nav className="flex-1 overflow-y-auto p-2" aria-label="Main">
           <ul className="flex flex-col gap-0.5">
-            {NAV.map(({ href, label, Icon }) => {
+            {navItems.map(({ href, label, Icon }) => {
               // startsWith so /assets/123 keeps Assets lit, but guard the
               // boundary or /scan would also match /scanners.
               const active = pathname === href || pathname.startsWith(`${href}/`);
@@ -155,7 +161,7 @@ function Sidebar({
         <div className="border-t border-border p-2">
           {organisation ? (
             <div className={cn("px-2 pb-2 pt-1", collapsed && "sm:hidden")}>
-              <p className="truncate text-2xs uppercase tracking-wide text-muted">Organisation</p>
+              <p className="truncate text-xs uppercase tracking-wide text-muted">Organisation</p>
               <p className="truncate text-xs font-medium text-text" title={organisation.name}>
                 {organisation.name}
               </p>
@@ -229,7 +235,7 @@ function TopBar({ onOpenMobile }: { onOpenMobile: () => void }) {
               <p className="max-w-[180px] truncate text-xs font-medium leading-tight text-text" title={user.email}>
                 {user.full_name || user.email}
               </p>
-              <p className="text-2xs capitalize leading-tight text-muted">{user.role}</p>
+              <p className="text-xs capitalize leading-tight text-muted">{user.role}</p>
             </div>
             <button
               type="button"

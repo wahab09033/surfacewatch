@@ -39,7 +39,7 @@ async def _register(client, slug: str, domain: str) -> dict:
         "org_name": f"{slug} corp",
         "domain": domain,
         "email": f"owner@{domain}",
-        "password": "correct-horse-battery-staple-7",
+        "password": "Correct-Horse-Battery-Staple-7!",
         "full_name": f"{slug} owner",
     }
     resp = await client.post("/api/auth/register", json=body)
@@ -321,7 +321,7 @@ async def test_password_change_revokes_existing_tokens(client, org_a):
         headers=old,
         json={
             "current_password": org_a["password"],
-            "new_password": "an-entirely-different-passphrase-9",
+            "new_password": "An-Entirely-Different-Passphrase-9!",
         },
     )
     assert changed.status_code == 200, changed.text

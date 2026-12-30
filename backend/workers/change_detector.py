@@ -53,6 +53,11 @@ def capture_baseline(org_id: uuid.UUID, scan_id: uuid.UUID) -> int:
                     for t in (a.tech_stack or [])
                     if t.get("name")
                 },
+                "http_statuses": {
+                    str(p["port"]): p["http_status"]
+                    for p in (a.ports or [])
+                    if p.get("http_status") is not None and "port" in p
+                },
                 "risk_score": a.risk_score,
             }
             for a in assets
@@ -173,6 +178,11 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
                     for t in (a.tech_stack or [])
                     if t.get("name")
                 },
+                "http_statuses": {
+                    str(p["port"]): p["http_status"]
+                    for p in (a.ports or [])
+                    if p.get("http_status") is not None and "port" in p
+                },
             }
             for a in current_assets
         }
@@ -251,6 +261,58 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
                 ctx.log(
                     f"{hostname}: {name} {before_tech[name]} -> {version}"
                 )
+                host_changed = True
+
+        before_http = before.get("http_statuses") or {}
+        for port_str, new_status in (state.get("http_statuses") or {}).items():
+            old_status = before_http.get(port_str)
+            if old_status == 200 and new_status == 503:
+                changes.append(
+                    {
+                        "type": "service_unavailable",
+                        "hostname": hostname,
+                        "port": int(port_str),
+                        "from": 200,
+                        "to": 503,
+                    }
+                )
+                ctx.log(
+                    f"{hostname}:{port_str} dropped from HTTP 200 to 503 Service Unavailable",
+                    level="warning",
+                )
+                with session_scope() as session:
+                    title = f"Availability shift: {hostname}:{port_str} returned 503 Service Unavailable"
+                    stmt = (
+                        pg_insert(Finding)
+                        .values(
+                            id=uuid.uuid4(),
+                            org_id=ctx.org_id,
+                            asset_id=state["id"],
+                            scan_id=ctx.scan_id,
+                            title=title,
+                            severity=Severity.HIGH,
+                            description=(
+                                f"{hostname} on port {port_str} previously responded HTTP 200 OK and now returns "
+                                "503 Service Unavailable, which may indicate a service outage or emergency takedown."
+                            ),
+                            remediation=(
+                                "Verify whether the service is undergoing planned maintenance or an emergency incident response."
+                            ),
+                            source=STAGE,
+                            fingerprint=Finding.build_fingerprint(
+                                asset_id=state["id"], title=title, port=int(port_str)
+                            ),
+                            evidence={"hostname": hostname, "port": int(port_str), "from": 200, "to": 503},
+                            first_seen=now,
+                            last_seen=now,
+                        )
+                        .on_conflict_do_update(
+                            index_elements=[Finding.org_id, Finding.fingerprint],
+                            set_={"last_seen": now, "scan_id": ctx.scan_id},
+                        )
+                    )
+                    session.execute(stmt)
+                exposure_findings += 1
                 host_changed = True
 
         if host_changed:

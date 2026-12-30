@@ -29,7 +29,12 @@ interface AuthContextValue {
   sessionError: ApiError | null;
   /** Retry the initial session check. */
   retrySession: () => void;
-  login: (email: string, password: string) => Promise<void>;
+  login: (
+    email: string,
+    password: string,
+  ) => Promise<{ mfaRequired: true; mfaToken: string } | { mfaRequired: false }>;
+  completeMfaLogin: (mfaToken: string, code: string) => Promise<void>;
+  completeSsoLogin: (code: string, state: string, redirectUri?: string) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
@@ -135,9 +140,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (email: string, password: string) => {
+    async (
+      email: string,
+      password: string,
+    ): Promise<{ mfaRequired: true; mfaToken: string } | { mfaRequired: false }> => {
       setSessionError(null);
-      tokens.set(await api.auth.login(email, password));
+      const response = await api.auth.login(email, password);
+      if ("mfa_required" in response && response.mfa_required) {
+        return { mfaRequired: true, mfaToken: response.mfa_token };
+      }
+      if ("access_token" in response) {
+        tokens.set(response);
+        await loadSession();
+        router.replace("/dashboard");
+      }
+      return { mfaRequired: false };
+    },
+    [loadSession, router],
+  );
+
+  const completeMfaLogin = useCallback(
+    async (mfaToken: string, code: string) => {
+      setSessionError(null);
+      tokens.set(await api.auth.verifyMfaLogin(mfaToken, code));
+      await loadSession();
+      router.replace("/dashboard");
+    },
+    [loadSession, router],
+  );
+
+  const completeSsoLogin = useCallback(
+    async (code: string, state: string, redirectUri?: string) => {
+      setSessionError(null);
+      tokens.set(await api.auth.sso.callback(code, state, redirectUri));
       await loadSession();
       router.replace("/dashboard");
     },
@@ -164,11 +199,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Otherwise the guard would keep showing "could not reach the API" to
     // somebody who has just deliberately signed out.
     setSessionError(null);
-    if (refresh) {
-      // Best-effort server-side revocation: a signed-out session's token must
-      // not be replayable. Failure just means the token lives until its exp.
-      api.auth.logout(refresh).catch(() => undefined);
-    }
+    // Best-effort server-side revocation (covers both bearer token and HttpOnly cookie).
+    api.auth.logout(refresh).catch(() => undefined);
     router.replace("/login");
   }, [router]);
 
@@ -193,6 +225,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       sessionError,
       retrySession,
       login,
+      completeMfaLogin,
+      completeSsoLogin,
       register,
       logout,
       refreshUser,
@@ -205,6 +239,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       sessionError,
       retrySession,
       login,
+      completeMfaLogin,
+      completeSsoLogin,
       register,
       logout,
       refreshUser,

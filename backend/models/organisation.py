@@ -13,12 +13,20 @@ from db.database import Base
 from models.base import TimestampMixin, UUIDPk
 
 if TYPE_CHECKING:
+    from models.api_key import ApiKey
     from models.asset import Asset
+    from models.audit_log import AuditLog
     from models.domain_verification import DomainVerification
     from models.finding import Finding
+    from models.finding_comment import FindingComment
+    from models.invitation import OrgInvitation
+    from models.jira_integration import JiraIntegration
+    from models.notification_channel import NotificationChannel
+    from models.password_reset import PasswordResetToken
     from models.report import Report
     from models.scan import Scan
     from models.scan_schedule import ScanSchedule
+    from models.sso_provider import SsoProvider
     from models.user import User
 
 
@@ -78,6 +86,30 @@ class Organisation(Base, TimestampMixin):
         back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
     )
     scan_schedules: Mapped[list["ScanSchedule"]] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
+    )
+    api_keys: Mapped[list["ApiKey"]] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
+    )
+    invitations: Mapped[list["OrgInvitation"]] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
+    )
+    password_reset_tokens: Mapped[list["PasswordResetToken"]] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
+    )
+    audit_logs: Mapped[list["AuditLog"]] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
+    )
+    sso_provider: Mapped["SsoProvider | None"] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", uselist=False, passive_deletes=True
+    )
+    jira_integration: Mapped["JiraIntegration | None"] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", uselist=False, passive_deletes=True
+    )
+    finding_comments: Mapped[list["FindingComment"]] = relationship(
+        back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
+    )
+    notification_channels: Mapped[list["NotificationChannel"]] = relationship(
         back_populates="organisation", cascade="all, delete-orphan", passive_deletes=True
     )
 

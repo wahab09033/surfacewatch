@@ -13,13 +13,16 @@ threadpool hop.
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 import dns.asyncresolver
 import dns.exception
 import dns.resolver
+import httpx
 
-from models.domain_verification import APEX_PREFIX, CHALLENGE_LABEL
+from config import settings
+from models.domain_verification import APEX_PREFIX, CHALLENGE_LABEL, WELL_KNOWN_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -162,9 +165,111 @@ def _explain(domain: str, dedicated: TxtLookup, apex: TxtLookup) -> str:
     )
 
 
+def _has_head_meta_token(html: str, expected: set[str]) -> bool:
+    """Return True if ``<head>`` declares ``<meta name="surfacewatch-verification" content="...">``.
+
+    Restricted to ``<head>`` so user-generated content rendered inside ``<body>``
+    cannot satisfy domain ownership.
+    """
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html[:65_536], "html.parser")
+    head = soup.find("head")
+    if head is None:
+        return False
+    for meta in head.find_all("meta"):
+        name = str(meta.get("name") or "").strip().lower()
+        content = str(meta.get("content") or "").strip()
+        if name == "surfacewatch-verification" and content in expected:
+            return True
+    return False
+
+
+async def check_domain_http_token(
+    domain: str,
+    token: str,
+    client: httpx.AsyncClient | None = None,
+) -> DnsCheckResult:
+    """Verify domain control via HTTPS ``/.well-known/surfacewatch-verification.txt``
+    or an HTML ``<head>`` ``<meta name="surfacewatch-verification">`` tag.
+
+    Designed for sites hosted on shared platforms (Vercel, Netlify, GitHub Pages)
+    and SPAs with catch-all rewrites. Uses ``safe_async_client`` with redirects
+    disabled so neither private IPs nor cross-origin redirects can spoof proof.
+    """
+    from workers.safe_http import UnsafeAddressError, safe_async_client
+
+    url = f"https://{domain}{WELL_KNOWN_PATH}"
+    home_url = f"https://{domain}/"
+    expected = {token, f"{APEX_PREFIX}{token}"}
+    cm = (
+        nullcontext(client)
+        if client is not None
+        else safe_async_client(
+            timeout=httpx.Timeout(6.0),
+            follow_redirects=False,
+            headers={"User-Agent": settings.http_user_agent, "Accept": "text/plain, text/html"},
+        )
+    )
+
+    try:
+        async with cm as http_client:
+            resp = await http_client.get(url)
+            well_known_error: str | None = None
+
+            if 300 <= resp.status_code < 400:
+                well_known_error = (
+                    f"{url} returned a redirect (HTTP {resp.status_code}) instead of "
+                    "serving the verification file directly."
+                )
+            elif resp.status_code != 200:
+                well_known_error = (
+                    f"Verification file not found at {url} (HTTP {resp.status_code}). "
+                    "Deploy the plain-text file (or homepage meta tag) and try again."
+                )
+            else:
+                content_type = (resp.headers.get("content-type") or "").lower()
+                body = resp.text[:4096]
+                lowered = body.lower()
+                if "text/html" in content_type or "<html" in lowered or "<!doctype" in lowered:
+                    well_known_error = (
+                        f"{url} returned HTML instead of plain text. Serve a static .txt file "
+                        "or add the <meta name=\"surfacewatch-verification\"> tag in your app's <head>."
+                    )
+                else:
+                    lines = [line.strip() for line in body.splitlines() if line.strip()]
+                    if any(line in expected for line in lines):
+                        return DnsCheckResult(ok=True)
+                    well_known_error = (
+                        f"Found {url}, but its contents did not match the expected token. "
+                        "Check for stale values or extra text."
+                    )
+
+            # Fallback for SPAs / Vercel rewrites: inspect <head> meta tag at https://<domain>/
+            try:
+                home_resp = await http_client.get(home_url)
+            except (UnsafeAddressError, httpx.HTTPError):
+                home_resp = None
+
+            if home_resp is not None and home_resp.status_code == 200:
+                if _has_head_meta_token(home_resp.text, expected):
+                    return DnsCheckResult(ok=True)
+
+            return DnsCheckResult(ok=False, error=well_known_error)
+    except (UnsafeAddressError, httpx.HTTPError) as exc:
+        return DnsCheckResult(
+            ok=False,
+            error=(
+                f"Could not reach {url}: {exc}. "
+                "Ensure the site serves HTTPS publicly and try again."
+            ),
+        )
+
+
 __all__ = [
     "DnsCheckResult",
     "TxtLookup",
+    "check_domain_http_token",
     "check_domain_token",
     "lookup_txt",
 ]

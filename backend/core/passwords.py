@@ -203,6 +203,14 @@ def check(password: str, *, context: tuple[str, ...] = ()) -> str | None:
         # Leading/trailing whitespace survives storage but never survives a
         # copy-paste, so it locks people out of their own accounts.
         return "Password must not begin or end with whitespace"
+    if not re.search(r"[A-Z]", password):
+        return "Password must contain at least one uppercase letter"
+    if not re.search(r"[a-z]", password):
+        return "Password must contain at least one lowercase letter"
+    if not re.search(r"\d", password):
+        return "Password must contain at least one number"
+    if not re.search(r"[^A-Za-z0-9\s]", password):
+        return "Password must contain at least one symbol"
 
     if _distinct_ratio(password) < 0.3:
         return "Password repeats too few distinct characters"

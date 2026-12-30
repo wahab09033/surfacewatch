@@ -85,6 +85,58 @@ _SENSITIVE_SERVICES: dict[int, tuple[str, str]] = {
         "VNC exposed to the internet",
         "VNC authentication is weak. Tunnel it over SSH or a VPN.",
     ),
+    9191: (
+        "PaperCut NG/MF HTTP admin port exposed",
+        "Restrict PaperCut port 9191 to internal subnets or a VPN; never expose print management to the internet.",
+    ),
+    9192: (
+        "PaperCut NG/MF HTTPS admin port exposed",
+        "Upgrade PaperCut to >= 26.0.8 / 25.0.15 and restrict port 9192 behind a VPN or allowlisted IP range.",
+    ),
+    9195: (
+        "PaperCut Mobility Print port exposed",
+        "Restrict PaperCut Mobility Print (9195) to trusted internal or VPN subnets.",
+    ),
+    8040: (
+        "ScreenConnect relay port exposed",
+        "Restrict ScreenConnect relay (8040) to authorised RMM endpoints and monitor for unauthorised sessions.",
+    ),
+    8041: (
+        "ScreenConnect web console exposed",
+        "Restrict ScreenConnect web access (8041) behind MFA/VPN and keep the server patched.",
+    ),
+    61614: (
+        "Apache ActiveMQ WebSocket port exposed",
+        "Upgrade ActiveMQ to >= 5.19.13 / 6.4.1 (CVE-2026-149118) and disable public access to port 61614.",
+    ),
+    61616: (
+        "Apache ActiveMQ OpenWire port exposed",
+        "Block public ingress to ActiveMQ OpenWire (61616) and upgrade to a patched ActiveMQ release.",
+    ),
+    8006: (
+        "Proxmox VE management console exposed",
+        "Place Proxmox VE (8006) behind a VPN or bastion host and enforce TOTP MFA on all admin accounts.",
+    ),
+    5173: (
+        "Vite dev server exposed to the internet",
+        "Never run Vite dev server in production or bind 5173 publicly; serve a built static bundle behind a reverse proxy.",
+    ),
+    8188: (
+        "ComfyUI node server exposed to the internet",
+        "Bind ComfyUI (8188) to localhost or require authentication behind a reverse proxy to prevent SSRF and arbitrary workflow execution.",
+    ),
+    8500: (
+        "HashiCorp Consul API/UI exposed",
+        "Enable Consul ACLs and mTLS, and block public access to port 8500.",
+    ),
+    4646: (
+        "HashiCorp Nomad API/UI exposed",
+        "Enable Nomad ACLs and mTLS, and restrict port 4646 to private management networks.",
+    ),
+    9090: (
+        "Prometheus metrics UI exposed",
+        "Restrict Prometheus (9090) to internal monitoring networks or enforce authentication at a reverse proxy.",
+    ),
 }
 
 

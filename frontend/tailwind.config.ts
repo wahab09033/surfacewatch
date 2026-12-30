@@ -1,10 +1,8 @@
 import type { Config } from "tailwindcss";
 
 /**
- * The palette is defined once in globals.css as CSS custom properties and
- * referenced here. Tailwind therefore emits `var(--…)` rather than literal hex,
- * so switching themes is one class on <html> instead of a `dark:` variant on
- * every element.
+ * Tailored Precision Teal & shadcn/ui design token bindings.
+ * Single theme source in globals.css; switched via `.dark` on <html>.
  */
 const config: Config = {
   darkMode: "class",
@@ -12,20 +10,36 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        background: "var(--background)",
+        foreground: "var(--foreground)",
+        card: "var(--card)",
+        "card-foreground": "var(--card-foreground)",
+        popover: "var(--popover)",
+        "popover-foreground": "var(--popover-foreground)",
+        primary: "var(--primary)",
+        "primary-foreground": "var(--primary-foreground)",
+        secondary: "var(--secondary)",
+        "secondary-foreground": "var(--secondary-foreground)",
+        muted: "var(--muted)",
+        "muted-foreground": "var(--muted-foreground)",
+        accent: "var(--accent)",
+        "accent-foreground": "var(--accent-foreground)",
+        "accent-hover": "var(--accent-hover)",
+        "accent-subtle": "var(--accent-subtle)",
+        destructive: "var(--destructive)",
+        "destructive-foreground": "var(--destructive-foreground)",
+        border: "var(--border)",
+        "border-strong": "var(--border-strong)",
+        input: "var(--input)",
+        ring: "var(--ring)",
+
+        /* Compatibility aliases mapped onto the unified semantic tokens */
         bg: "var(--bg)",
         surface: "var(--surface)",
         "surface-hover": "var(--surface-hover)",
-        border: "var(--border)",
-        "border-strong": "var(--border-strong)",
         text: "var(--text)",
-        muted: "var(--muted)",
-        accent: "var(--accent)",
-        "accent-hover": "var(--accent-hover)",
-        "accent-subtle": "var(--accent-subtle)",
 
-        // Severity tints: a light wash behind dark text. Deliberately not the
-        // saturated reds/oranges a status LED would use — a table with twelve
-        // criticals in it has to stay readable.
+        /* Severity badges: muted washes behind AA-compliant foreground inks */
         "sev-critical-bg": "var(--sev-critical-bg)",
         "sev-critical-fg": "var(--sev-critical-fg)",
         "sev-high-bg": "var(--sev-high-bg)",
@@ -43,39 +57,27 @@ const config: Config = {
         "warn-fg": "var(--warn-fg)",
       },
       fontFamily: {
-        sans: [
-          "-apple-system",
-          "BlinkMacSystemFont",
-          "Inter",
-          "Segoe UI",
-          "Roboto",
-          "Helvetica Neue",
-          "Arial",
-          "sans-serif",
-        ],
-        // Reserved for machine-readable values: IPs, hostnames, CVE IDs,
-        // ports, fingerprints, terminal output. Never for prose.
-        mono: ["SF Mono", "SFMono-Regular", "Fira Code", "JetBrains Mono", "Menlo", "Consolas", "monospace"],
+        sans: ["var(--font-sans)", "IBM Plex Sans", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+        display: ["var(--font-display)", "Newsreader", "Georgia", "serif"],
+        mono: ["var(--font-mono)", "JetBrains Mono", "SFMono-Regular", "Consolas", "monospace"],
       },
       fontSize: {
-        "2xs": ["0.6875rem", { lineHeight: "1rem" }],
+        /* Enforce a strict >= 12px floor even where legacy markup references 2xs */
+        "2xs": ["0.75rem", { lineHeight: "1.125rem" }],
       },
       borderRadius: {
         DEFAULT: "6px",
         lg: "8px",
         xl: "10px",
       },
-      // No glow shadows. Depth comes from 1px borders and surface fills.
+      /* Flat hairline depth — zero ambient glow shadows */
       boxShadow: {
-        panel: "0 1px 2px rgba(0, 0, 0, 0.04)",
-        drawer: "-1px 0 0 var(--border), 0 8px 24px rgba(0, 0, 0, 0.08)",
-        modal: "0 8px 32px rgba(0, 0, 0, 0.12)",
+        panel: "none",
+        drawer: "-1px 0 0 var(--border)",
+        modal: "0 12px 32px rgba(0, 0, 0, 0.16)",
         none: "none",
       },
       keyframes: {
-        shimmer: {
-          "100%": { transform: "translateX(100%)" },
-        },
         "fade-in": {
           from: { opacity: "0" },
           to: { opacity: "1" },
@@ -85,15 +87,14 @@ const config: Config = {
           to: { transform: "translateX(0)" },
         },
         "scale-in": {
-          from: { opacity: "0", transform: "scale(0.97)" },
+          from: { opacity: "0", transform: "scale(0.98)" },
           to: { opacity: "1", transform: "scale(1)" },
         },
       },
       animation: {
-        shimmer: "shimmer 1.6s infinite",
         "fade-in": "fade-in 120ms ease-out",
-        "slide-in": "slide-in 180ms cubic-bezier(0.22, 1, 0.36, 1)",
-        "scale-in": "scale-in 120ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "slide-in": "slide-in 180ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "scale-in": "scale-in 140ms cubic-bezier(0.16, 1, 0.3, 1)",
       },
     },
   },

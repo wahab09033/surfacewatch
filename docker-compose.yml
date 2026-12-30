@@ -43,6 +43,26 @@ x-backend-env: &backend-env
   ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
   REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-14}
   BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
+  MFA_ISSUER_NAME: ${MFA_ISSUER_NAME:-SurfaceWatch}
+  MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+  PASSWORD_RESET_EXPIRE_MINUTES: ${PASSWORD_RESET_EXPIRE_MINUTES:-30}
+  INVITE_EXPIRE_DAYS: ${INVITE_EXPIRE_DAYS:-7}
+  REFRESH_COOKIE_ENABLED: ${REFRESH_COOKIE_ENABLED:-true}
+  REFRESH_COOKIE_NAME: ${REFRESH_COOKIE_NAME:-sw_refresh_token}
+  REFRESH_COOKIE_SAMESITE: ${REFRESH_COOKIE_SAMESITE:-lax}
+  METRICS_ENABLED: ${METRICS_ENABLED:-true}
+  METRICS_TOKEN: ${METRICS_TOKEN:-}
+
+  APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-noreply@surfacewatch.local}
+  SMTP_FROM_NAME: ${SMTP_FROM_NAME:-SurfaceWatch}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+  SMTP_USE_SSL: ${SMTP_USE_SSL:-false}
+  SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-10.0}
 
   # The browser origin, not the container's. CORS is checked against the
   # Origin header the browser sends, which is always http://localhost:3000.
@@ -70,6 +90,7 @@ x-backend-env: &backend-env
   # Slack alerts. The webhook URL itself is per-organisation and is stored on
   # the organisations row via the settings UI, not here — it is a credential for
   # one customer's channel, so it must not live in a shared env file.
+  NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-true}
   SLACK_NOTIFICATIONS_ENABLED: ${SLACK_NOTIFICATIONS_ENABLED:-true}
   SLACK_MIN_SEVERITY: ${SLACK_MIN_SEVERITY:-critical}
   SLACK_TIMEOUT_SECONDS: ${SLACK_TIMEOUT_SECONDS:-10.0}
@@ -108,6 +129,9 @@ x-backend-env: &backend-env
   RATE_LIMIT_REGISTER_PER_IP: ${RATE_LIMIT_REGISTER_PER_IP:-5}
   RATE_LIMIT_REFRESH_PER_IP: ${RATE_LIMIT_REFRESH_PER_IP:-60}
   RATE_LIMIT_DOMAIN_VERIFY_PER_ORG: ${RATE_LIMIT_DOMAIN_VERIFY_PER_ORG:-20}
+  RATE_LIMIT_PASSWORD_RESET_PER_IP: ${RATE_LIMIT_PASSWORD_RESET_PER_IP:-10}
+  RATE_LIMIT_MFA_PER_IP: ${RATE_LIMIT_MFA_PER_IP:-20}
+  RATE_LIMIT_MFA_FAILURES_PER_ACCOUNT: ${RATE_LIMIT_MFA_FAILURES_PER_ACCOUNT:-10}
 
   # 0 is correct for both compose files' default topology: the browser talks to
   # the published API port directly, with no proxy in between, so there is no
@@ -371,32 +395,13 @@ services:
   frontend:
     build:
       context: ./frontend
-      target: dev
-    command: ["npm", "run", "dev"]
+      target: prod
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    command: ["npm", "run", "start"]
     environment:
-      # http://localhost:8000, NOT http://api:8000. This value is compiled into
-      # the JavaScript that runs in the browser, and the browser is on the host
-      # — it has no route to the compose network. "api" would resolve only if
-      # the fetch happened server-side, which for this app it never does: every
-      # page is a Client Component.
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
       NEXT_TELEMETRY_DISABLED: "1"
-      # Uncomment both if edits do not trigger a rebuild. Bind mounts do not
-      # forward inotify events on macOS, or on WSL2 when the repo lives under
-      # /mnt/c rather than inside the Linux filesystem. Polling is the fallback
-      # and costs a little idle CPU.
-      # WATCHPACK_POLLING: "true"
-      # CHOKIDAR_USEPOLLING: "true"
-    volumes:
-      - ./frontend:/app
-      # These two named volumes shadow the host's directories inside the
-      # container. node_modules because the host tree may hold binaries built
-      # for a different platform, and because npm ci already installed a
-      # correct copy into the image that the bind mount would otherwise hide.
-      # .next because the host's build output and the container's would
-      # otherwise overwrite each other's caches.
-      - frontend-node-modules:/app/node_modules
-      - frontend-next:/app/.next
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     depends_on:

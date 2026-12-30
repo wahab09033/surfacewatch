@@ -11,6 +11,8 @@ scans.
 
 from __future__ import annotations
 
+import logging
+import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -18,11 +20,14 @@ from typing import Any
 from celery import chain, shared_task
 from celery.result import AsyncResult
 
+from config import settings
 from core.events import publish, terminal_event
 from db.database import session_scope
-from models import Scan, ScanStatus
+from models import Organisation, Report, Scan, ScanStatus
 from workers.celery_app import celery_app
 from workers.context import ScanContext
+
+logger = logging.getLogger(__name__)
 
 # Pipeline order is fixed: later stages consume earlier output.
 MODULE_ORDER: tuple[str, ...] = (
@@ -131,10 +136,56 @@ def run_pipeline(
     return "dispatched"
 
 
+def _auto_queue_scan_report(scan_id: uuid.UUID, org_id: uuid.UUID) -> None:
+    """Create and queue a default PDF report whenever a scan completes."""
+    now = datetime.now(timezone.utc)
+    rid = uuid.uuid4()
+    options = {
+        "scan_id": str(scan_id),
+        "format": "pdf",
+        "min_severity": "low",
+        "include_info": True,
+        "include_remediated": False,
+    }
+
+    with session_scope() as session:
+        scan = session.get(Scan, scan_id)
+        org = session.get(Organisation, org_id)
+        if scan is None or org is None:
+            return
+        filename = f"surfacewatch-{org_id}-{now:%Y%m%d-%H%M%S}-{rid.hex[:8]}.pdf"
+        file_path = os.path.join(settings.report_output_dir, str(org_id), filename)
+        report = Report(
+            id=rid,
+            org_id=org_id,
+            generated_by=scan.created_by,
+            generated_at=now,
+            file_path=file_path,
+            title=f"{scan.target} scan report",
+            format="pdf",
+            status="pending",
+            summary={"scan_id": str(scan_id), "auto_generated": True, "filters": options},
+        )
+        session.add(report)
+
+    from workers.report_builder import build_report
+
+    try:
+        build_report.delay(report_id=str(rid), org_id=str(org_id), options=options)
+    except Exception as exc:
+        logger.warning("Could not queue automatic report %s for scan %s: %s", rid, scan_id, exc)
+        with session_scope() as session:
+            report = session.get(Report, rid)
+            if report is not None:
+                report.status = "failed"
+                report.summary = {**(report.summary or {}), "error": "Could not queue automatic report"}
+
+
 @shared_task(name="workers.orchestrator.finalise_scan", bind=True, max_retries=0)
 def finalise_scan(self, result: Any, scan_id: str, org_id: str) -> str:
     """Success callback: close the scan out and emit the terminal event."""
     sid = uuid.UUID(scan_id)
+    oid = uuid.UUID(org_id)
     now = datetime.now(timezone.utc)
 
     with session_scope() as session:
@@ -151,6 +202,12 @@ def finalise_scan(self, result: Any, scan_id: str, org_id: str) -> str:
         assets = scan.assets_discovered
         findings = scan.findings_count
         duration = scan.duration_seconds
+
+    if final_status == ScanStatus.COMPLETED:
+        try:
+            _auto_queue_scan_report(sid, oid)
+        except Exception:
+            logger.exception("Unexpected error auto-queuing report for scan %s", sid)
 
     ctx = ScanContext.load(
         scan_id=scan_id, org_id=org_id, target="", config={}, stage="orchestrator"

@@ -29,7 +29,7 @@ pytestmark = pytest.mark.asyncio
 
 DOMAINS = "/api/auth/organisation/domains"
 ORGANISATION = "/api/auth/organisation"
-PASSWORD = "correct-horse-battery-staple-7"
+PASSWORD = "Correct-Horse-Battery-Staple-7!"
 
 
 # --- fake DNS ---------------------------------------------------------------
@@ -631,3 +631,161 @@ async def test_check_domain_token_is_exact_not_substring():
     resolver = _FakeResolver({f"{CHALLENGE_LABEL}.x.example": [f"{token}-extra"]})
     result = await check_domain_token("x.example", token, resolver)
     assert result.ok is False
+
+
+# --- HTTPS .well-known verification (PaaS / external subdomains) ------------
+
+
+async def test_check_domain_http_token_guards_html_redirects_and_substrings():
+    """HTTPS .well-known must reject redirects, HTML catch-alls, and prefix matches."""
+    import httpx
+    from core.dns_verify import check_domain_http_token
+
+    token = "tok_exact_value_12345"
+
+    def make_client(handler):
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    # 1. Plain-text prefixed token passes
+    async with make_client(
+        lambda req: httpx.Response(
+            200,
+            headers={"content-type": "text/plain"},
+            text=f"{APEX_PREFIX}{token}\n",
+        )
+    ) as c:
+        ok = await check_domain_http_token("app.vercel.app", token, client=c)
+        assert ok.ok is True
+
+    # 2. Bare token passes
+    async with make_client(lambda req: httpx.Response(200, text=token)) as c:
+        ok_bare = await check_domain_http_token("app.vercel.app", token, client=c)
+        assert ok_bare.ok is True
+
+    # 3. HTML SPA fallback returning 200 MUST be rejected
+    async with make_client(
+        lambda req: httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=f"<!doctype html><html><body>{token}</body></html>",
+        )
+    ) as c:
+        html_res = await check_domain_http_token("app.vercel.app", token, client=c)
+        assert html_res.ok is False
+        assert "HTML" in (html_res.error or "")
+
+    # 4. Redirect MUST be rejected cleanly
+    async with make_client(
+        lambda req: httpx.Response(302, headers={"location": "https://other.example"})
+    ) as c:
+        redir_res = await check_domain_http_token("app.vercel.app", token, client=c)
+        assert redir_res.ok is False
+        assert "redirect" in (redir_res.error or "").lower()
+
+    # 5. Substring mismatch rejected
+    async with make_client(lambda req: httpx.Response(200, text=f"{token}-other")) as c:
+        bad_res = await check_domain_http_token("app.vercel.app", token, client=c)
+        assert bad_res.ok is False
+        assert "did not match" in (bad_res.error or "")
+
+    # 6. Network / TLS error maps to "Could not reach https://" for unresolved re-checks
+    def fail_handler(req):
+        raise httpx.ConnectError("connection refused", request=req)
+
+    async with make_client(fail_handler) as c:
+        net_res = await check_domain_http_token("app.vercel.app", token, client=c)
+        assert net_res.ok is False
+        assert (net_res.error or "").startswith("Could not reach https://")
+
+
+async def test_http_well_known_endpoint_grants_scope_and_reverify_uses_http(
+    client, org, monkeypatch
+):
+    import routes.domains as route
+    from core import dns_verify as dns_verify_mod
+    from core.dns_verify import DnsCheckResult
+    from models.domain_verification import WELL_KNOWN_PATH
+    from workers.scheduler import _recheck
+
+    added = await client.post(
+        DOMAINS, json={"domain": "myseehub.vercel.app"}, headers=org["headers"]
+    )
+    assert added.status_code == 200, added.text
+    claim = added.json()
+    assert claim["well_known_url"] == f"https://myseehub.vercel.app{WELL_KNOWN_PATH}"
+    assert claim["well_known_value"] == f"{APEX_PREFIX}{claim['record_value']}"
+    assert claim["verification_method"] == "dns"
+
+    seen: list[tuple[str, str]] = []
+
+    async def fake_http_check(domain: str, token: str):
+        seen.append((domain, token))
+        return DnsCheckResult(ok=True)
+
+    monkeypatch.setattr(route, "check_domain_http_token", fake_http_check)
+    monkeypatch.setattr(dns_verify_mod, "check_domain_http_token", fake_http_check)
+
+    resp = await client.post(
+        f"{DOMAINS}/{claim['id']}/verify",
+        headers=org["headers"],
+        json={"method": "http"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["verified"] is True
+    assert body["verification"]["verification_method"] == "http"
+    assert body["verification"]["well_known_url"] is None
+    assert "myseehub.vercel.app" in await _verified_domains(client, org)
+    assert seen == [("myseehub.vercel.app", claim["record_value"])]
+
+    # Weekly re-check dispatches HTTP verification when method == "http"
+    recheck_out = await _recheck(
+        [(claim["id"], "myseehub.vercel.app", claim["record_value"], "http")]
+    )
+    assert recheck_out[claim["id"]][0] is True
+    assert len(seen) == 2
+
+
+async def test_check_domain_http_token_supports_head_meta_and_rejects_body_meta():
+    """SPA deployments can verify via <head> <meta name="surfacewatch-verification">."""
+    import httpx
+    from core.dns_verify import check_domain_http_token
+    from models.domain_verification import WELL_KNOWN_PATH
+
+    token = "meta_tok_exact_98765"
+
+    def head_meta_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == WELL_KNOWN_PATH:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text="<!doctype html><html><head><title>App</title></head><body>ok</body></html>",
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=(
+                "<!doctype html><html><head>"
+                f'<meta name="surfacewatch-verification" content="{APEX_PREFIX}{token}">'
+                "</head><body><h1>Home</h1></body></html>"
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(head_meta_handler)) as c:
+        res = await check_domain_http_token("spa.vercel.app", token, client=c)
+        assert res.ok is True
+
+    def body_only_handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=(
+                "<!doctype html><html><head><title>Home</title></head><body>"
+                f'<meta name="surfacewatch-verification" content="{APEX_PREFIX}{token}">'
+                "</body></html>"
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(body_only_handler)) as c:
+        rejected = await check_domain_http_token("ugc.vercel.app", token, client=c)
+        assert rejected.ok is False

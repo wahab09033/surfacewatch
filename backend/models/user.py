@@ -6,7 +6,19 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, UniqueConstraint, true
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    true,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db.database import Base
@@ -22,6 +34,7 @@ class User(Base, TimestampMixin):
         # Same person can hold accounts in two tenants; within one tenant the
         # address must be unique.
         UniqueConstraint("org_id", "email", name="uq_users_org_email"),
+        Index("ix_users_org_oidc_subject", "org_id", "oidc_subject"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUIDPk, primary_key=True, default=uuid.uuid4)
@@ -56,6 +69,22 @@ class User(Base, TimestampMixin):
     token_version: Mapped[int] = mapped_column(
         nullable=False, default=0, server_default="0"
     )
+
+    # TOTP multi-factor authentication. Secrets are encrypted at rest; pending
+    # holds an unconfirmed secret during setup so enrolling does not lock out
+    # the account before the user proves their authenticator works.
+    mfa_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    mfa_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mfa_pending_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mfa_backup_codes: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    mfa_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    oidc_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     organisation: Mapped["Organisation"] = relationship(back_populates="users")
 

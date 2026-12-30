@@ -27,6 +27,7 @@ from core.scoring import UnsafeAddressError, resolve_public_addresses
 from db.database import session_scope
 from models import Asset, Finding, Severity
 from workers.context import ScanContext, run_async
+from workers.http_checks import HttpCheckFinding, run_http_security_checks
 from workers.safe_http import safe_async_client
 
 STAGE = "fingerprinter"
@@ -79,6 +80,18 @@ _SIGNATURES: dict[str, dict[str, Any]] = {
     "sentry": {"category": "monitoring", "body": r"sentry[_-]?dsn"},
     "swagger": {"category": "api-docs", "body": r"swagger-ui|openapi\.json"},
     "phpmyadmin": {"category": "admin-panel", "body": r"phpmyadmin"},
+    "papercut": {"category": "print-management", "body": r"PaperCut\s*(?:NG|MF)?\s*(?:Version\s*)?([\d.]+)?", "headers": ("x-papercut-version",)},
+    "halopsa": {"category": "msp-psa", "body": r"HaloPSA|haloitsm"},
+    "cacti": {"category": "monitoring", "body": r"Cacti\s*(?:Version\s*)?([\d.]+)?|cacti_graph", "cookies": ("cacti",)},
+    "apache-axis": {"category": "framework", "body": r"Apache\s*Axis(?:/([\d.]+))?|axis/services/"},
+    "citrix-xenmobile": {"category": "mdm", "body": r"XenMobile|Citrix\s*Endpoint\s*Management|/zdm/"},
+    "trellix-hx": {"category": "edr-console", "body": r"Trellix\s*Endpoint\s*Security|FireEye\s*HX"},
+    "servicenow": {"category": "itsm", "body": r"ServiceNow|glide_user_route", "cookies": ("glide_user_route", "glide_session_store")},
+    "exchange-owa": {"category": "mail-web", "body": r"Outlook Web App|/owa/auth/logon\.aspx", "headers": ("x-owa-version",)},
+    "activemq": {"category": "message-broker", "body": r"Apache ActiveMQ", "server": r"activemq(?:/([\d.]+))?"},
+    "node.js": {"category": "runtime", "powered_by": r"node\.?js(?:/([\d.]+))?", "server": r"node\.?js(?:/([\d.]+))?"},
+    "open-webui": {"category": "ai-agent", "body": r"Open\s*WebUI|openwebui"},
+    "comfyui": {"category": "ai-agent", "body": r"ComfyUI|comfyanonymous"},
 }
 
 # Security headers whose absence is worth reporting, with why it matters.
@@ -252,6 +265,7 @@ async def _probe_url(client: httpx.AsyncClient, url: str) -> dict[str, Any] | No
         "url": url,
         "status": response.status_code,
         "headers": headers,
+        "set_cookie_headers": response.headers.get_list("set-cookie"),
         "body": body,
         "title": (title_match.group(1).strip()[:200] if title_match else None),
         "cookies": list(response.cookies.keys()),
@@ -275,6 +289,8 @@ async def _fingerprint_host(
 
     technologies: dict[str, dict[str, Any]] = {}
     http_results: list[dict[str, Any]] = []
+    raw_http_probes: list[dict[str, Any]] = []
+    http_check_findings: list[HttpCheckFinding] = []
 
     # safe_async_client, not httpx.AsyncClient: follow_redirects below is only
     # safe because every hop is resolved and pinned to a public address first.
@@ -307,6 +323,7 @@ async def _fingerprint_host(
                 if existing is None or tech["confidence"] > existing["confidence"]:
                     technologies[tech["name"]] = tech
 
+            raw_http_probes.append(result)
             http_results.append(
                 {
                     "url": result["url"],
@@ -318,6 +335,11 @@ async def _fingerprint_host(
                 }
             )
 
+        if raw_http_probes and ctx.option("enable_http_checks", True):
+            http_check_findings = await run_http_security_checks(
+                client, hostname, raw_http_probes
+            )
+
     tls_info = None
     https_ports = [p for _, p in targets if p in _HTTPS_PORTS]
     if https_ports:
@@ -327,6 +349,7 @@ async def _fingerprint_host(
         "technologies": list(technologies.values()),
         "http": http_results,
         "tls": tls_info,
+        "http_checks": http_check_findings,
     }
 
 
@@ -336,6 +359,7 @@ def _record_findings(
     hostname: str,
     http_results: list[dict[str, Any]],
     tls: dict[str, Any] | None,
+    http_checks: list[HttpCheckFinding] | None = None,
 ) -> int:
     """Raise header-hygiene and certificate findings."""
     now = datetime.now(timezone.utc)
@@ -437,6 +461,15 @@ def _record_findings(
                 tls,
             )
 
+        for extra in http_checks or ():
+            upsert(
+                extra.title,
+                extra.severity,
+                extra.description,
+                extra.remediation,
+                extra.evidence,
+            )
+
     return count
 
 
@@ -492,6 +525,17 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
         else:
             ctx.debug(f"{host}: responded but no known technology signatures matched")
 
+        port_statuses: dict[int, int] = {}
+        for http_res in result["http"]:
+            u = http_res.get("url", "")
+            port_part = u.rsplit(":", 1)[-1].split("/", 1)[0]
+            if port_part.isdigit():
+                port_statuses[int(port_part)] = http_res["status"]
+            elif u.startswith("https://"):
+                port_statuses[443] = http_res["status"]
+            elif u.startswith("http://"):
+                port_statuses[80] = http_res["status"]
+
         now = datetime.now(timezone.utc)
         with session_scope() as session:
             asset = session.scalar(
@@ -500,10 +544,20 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
             if asset is None:
                 continue
             asset.tech_stack = technologies
+            if port_statuses and asset.ports:
+                updated_ports = []
+                for p in asset.ports:
+                    p_copy = dict(p)
+                    if p_copy.get("port") in port_statuses:
+                        p_copy["http_status"] = port_statuses[p_copy["port"]]
+                    updated_ports.append(p_copy)
+                asset.ports = updated_ports
             asset.last_scanned = now
             asset_id = asset.id
 
-        findings_total += _record_findings(ctx, asset_id, host, result["http"], result["tls"])
+        findings_total += _record_findings(
+            ctx, asset_id, host, result["http"], result["tls"], result.get("http_checks")
+        )
 
     if findings_total:
         ctx.bump_counters(findings=findings_total)

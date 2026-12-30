@@ -31,7 +31,7 @@ pytestmark = pytest.mark.asyncio
 
 REFRESH = "/api/auth/refresh"
 LOGOUT = "/api/auth/logout"
-PASSWORD = "correct-horse-battery-staple-7"
+PASSWORD = "Correct-Horse-Battery-Staple-7!"
 
 
 # --- helpers ----------------------------------------------------------------

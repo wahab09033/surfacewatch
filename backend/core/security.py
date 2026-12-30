@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import bcrypt
 import jwt
@@ -16,12 +16,15 @@ from jwt.exceptions import InvalidTokenError
 
 from config import settings
 
+if TYPE_CHECKING:
+    from fastapi import Response
+
 # bcrypt only considers the first 72 bytes of input and (in 4.x) raises on
 # longer values. Pre-hashing would change the stored format, so we truncate at
 # the byte boundary instead and document it.
 _BCRYPT_MAX_BYTES = 72
 
-TokenType = Literal["access", "refresh"]
+TokenType = Literal["access", "refresh", "mfa"]
 
 
 # --- Passwords --------------------------------------------------------------
@@ -98,6 +101,20 @@ def create_refresh_token(
     )
 
 
+def create_mfa_token(
+    *, user_id: uuid.UUID, org_id: uuid.UUID, role: str, token_version: int = 0
+) -> str:
+    """Short-lived challenge token issued after password verification when MFA is enabled."""
+    return _create_token(
+        user_id=user_id,
+        org_id=org_id,
+        role=role,
+        token_version=token_version,
+        token_type="mfa",
+        expires_delta=timedelta(minutes=5),
+    )
+
+
 class TokenPayload:
     """Validated JWT claims."""
 
@@ -135,12 +152,43 @@ def decode_token(token: str, *, expect: TokenType = "access") -> TokenPayload:
         raise InvalidTokenError(f"malformed claims: {exc}") from exc
 
 
+def set_refresh_cookie(response: "Response", refresh_token: str) -> None:
+    """Attach the refresh token in an HttpOnly cookie when cookie mode is enabled."""
+    if not settings.refresh_cookie_enabled:
+        return
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=refresh_token,
+        max_age=settings.refresh_token_expire_days * 86_400,
+        httponly=True,
+        secure=settings.is_production,
+        samesite=settings.refresh_cookie_samesite,
+        path="/api/auth",
+    )
+
+
+def clear_refresh_cookie(response: "Response") -> None:
+    """Clear the HttpOnly refresh cookie on sign-out."""
+    if not settings.refresh_cookie_enabled:
+        return
+    response.delete_cookie(
+        key=settings.refresh_cookie_name,
+        httponly=True,
+        secure=settings.is_production,
+        samesite=settings.refresh_cookie_samesite,
+        path="/api/auth",
+    )
+
+
 __all__ = [
     "InvalidTokenError",
     "TokenPayload",
+    "clear_refresh_cookie",
     "create_access_token",
+    "create_mfa_token",
     "create_refresh_token",
     "decode_token",
     "hash_password",
+    "set_refresh_cookie",
     "verify_password",
 ]

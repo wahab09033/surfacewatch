@@ -6,12 +6,13 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
+from core.audit import add_audit_log
 from core.deps import AnalystDep, CurrentUserDep, DbDep, PaginationDep
 from core.scoring import OutOfScopeError, assert_in_scope, port_exposure_severity
 from models import Asset, AssetStatus, Finding, FindingStatus, Organisation
@@ -128,7 +129,9 @@ async def list_assets(
     status_code=status.HTTP_201_CREATED,
     summary="Add an asset manually",
 )
-async def create_asset(body: AssetCreate, current: AnalystDep, db: DbDep) -> Asset:
+async def create_asset(
+    body: AssetCreate, request: Request, current: AnalystDep, db: DbDep
+) -> Asset:
     org = await db.scalar(select(Organisation).where(Organisation.id == current.org_id))
     if org is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation not found")
@@ -152,6 +155,19 @@ async def create_asset(body: AssetCreate, current: AnalystDep, db: DbDep) -> Ass
     )
     db.add(asset)
     try:
+        await db.flush()
+        add_audit_log(
+            db,
+            org_id=current.org_id,
+            action="asset.created",
+            resource_type="asset",
+            resource_id=asset.id,
+            actor_user_id=current.id,
+            actor_email=current.email,
+            actor_type=current.auth_method,
+            request=request,
+            details={"hostname": hostname},
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -437,20 +453,51 @@ async def asset_findings(
 
 @router.patch("/{asset_id}", response_model=AssetOut, summary="Update an asset")
 async def update_asset(
-    asset_id: uuid.UUID, body: AssetUpdate, current: AnalystDep, db: DbDep
+    asset_id: uuid.UUID,
+    body: AssetUpdate,
+    request: Request,
+    current: AnalystDep,
+    db: DbDep,
 ) -> Asset:
     asset = await _get_asset_or_404(asset_id, current.org_id, db)
-    for field, value in body.model_dump(exclude_unset=True).items():
+    data = body.model_dump(exclude_unset=True)
+    for field, value in data.items():
         setattr(asset, field, value)
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="asset.updated",
+        resource_type="asset",
+        resource_id=asset.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"changed_fields": sorted(data.keys())},
+    )
     await db.commit()
     await db.refresh(asset)
     return asset
 
 
 @router.delete("/{asset_id}", response_model=Message, summary="Delete an asset")
-async def delete_asset(asset_id: uuid.UUID, current: AnalystDep, db: DbDep) -> Message:
+async def delete_asset(
+    asset_id: uuid.UUID, request: Request, current: AnalystDep, db: DbDep
+) -> Message:
     asset = await _get_asset_or_404(asset_id, current.org_id, db)
     hostname = asset.hostname
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="asset.deleted",
+        resource_type="asset",
+        resource_id=asset.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"hostname": hostname},
+    )
     await db.delete(asset)
     await db.commit()
     return Message(detail=f"{hostname} removed from inventory")

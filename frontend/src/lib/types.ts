@@ -151,8 +151,161 @@ export interface User {
   full_name: string | null;
   role: UserRole;
   is_active: boolean;
+  mfa_enabled: boolean;
   last_login_at: string | null;
   created_at: string;
+}
+
+export interface MfaChallenge {
+  mfa_required: true;
+  mfa_token: string;
+  expires_in: number;
+}
+
+export interface MfaSetup {
+  secret: string;
+  otpauth_uri: string;
+  issuer: string;
+  account: string;
+}
+
+export interface MfaBackupCodes {
+  backup_codes: string[];
+}
+
+export interface ApiKey {
+  id: string;
+  org_id: string;
+  user_id: string;
+  name: string;
+  prefix: string;
+  role: UserRole;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface ApiKeyCreated {
+  id: string;
+  org_id: string;
+  user_id: string;
+  name: string;
+  prefix: string;
+  role: UserRole;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  api_key: string;
+}
+
+export interface ApiKeyCreate {
+  name: string;
+  role: UserRole;
+  expires_in_days?: number | null;
+}
+
+export interface OrgInvitation {
+  id: string;
+  org_id: string;
+  invited_by: string | null;
+  email: string;
+  full_name: string | null;
+  role: UserRole;
+  status: string;
+  expires_at: string;
+  accepted_at: string | null;
+  created_at: string;
+}
+
+export interface OrgInvitationCreated {
+  id: string;
+  org_id: string;
+  invited_by: string | null;
+  email: string;
+  full_name: string | null;
+  role: UserRole;
+  status: string;
+  expires_at: string;
+  accepted_at: string | null;
+  created_at: string;
+  email_sent: boolean;
+  invite_url: string | null;
+}
+
+export interface InvitationCreate {
+  email: string;
+  role: UserRole;
+  full_name?: string | null;
+}
+
+export const NOTIFICATION_CHANNEL_TYPES = [
+  "slack",
+  "teams",
+  "discord",
+  "email",
+  "pagerduty",
+  "webhook",
+] as const;
+export type NotificationChannelType = (typeof NOTIFICATION_CHANNEL_TYPES)[number];
+
+export interface NotificationChannel {
+  id: string;
+  org_id: string;
+  created_by: string | null;
+  name: string;
+  channel_type: NotificationChannelType;
+  target_hint: string | null;
+  min_severity: Severity;
+  is_enabled: boolean;
+  last_delivered_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationChannelCreate {
+  name: string;
+  channel_type: NotificationChannelType;
+  min_severity: Severity;
+  is_enabled?: boolean;
+  webhook_url?: string | null;
+  signing_secret?: string | null;
+  routing_key?: string | null;
+  recipients?: string[];
+}
+
+export interface NotificationChannelUpdate {
+  name?: string;
+  min_severity?: Severity;
+  is_enabled?: boolean;
+  webhook_url?: string | null;
+  signing_secret?: string | null;
+  routing_key?: string | null;
+  recipients?: string[] | null;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  org_id: string;
+  actor_user_id: string | null;
+  actor_email: string | null;
+  actor_type: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  ip_address: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditQuery {
+  action?: string;
+  resource_type?: string;
+  actor_user_id?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface Organisation {
@@ -202,6 +355,8 @@ export type DomainVerificationStatus = (typeof DOMAIN_VERIFICATION_STATUSES)[num
  * claim is verified — the frontend never has to know the challenge format, and
  * a token nobody needs to act on is not sent.
  */
+export type DomainVerifyMethod = "dns" | "http";
+
 export interface DomainClaim {
   id: string;
   domain: string;
@@ -210,6 +365,8 @@ export interface DomainClaim {
   last_checked_at: string | null;
   last_error: string | null;
   created_at: string;
+  /** Active or last-attempted verification method. */
+  verification_method: DomainVerifyMethod;
   /** Where to publish the TXT record. */
   record_name: string | null;
   record_value: string | null;
@@ -219,6 +376,10 @@ export interface DomainClaim {
    */
   apex_record_name: string | null;
   apex_record_value: string | null;
+  /** Static HTTPS URL for PaaS / non-DNS verification. */
+  well_known_url: string | null;
+  /** Expected plain-text content at well_known_url. */
+  well_known_value: string | null;
 }
 
 export interface DomainClaimList {
@@ -366,6 +527,10 @@ export interface Finding {
   remediation: string | null;
   status: FindingStatus;
   source: string | null;
+  assignee_id: string | null;
+  due_at: string | null;
+  external_ticket_key: string | null;
+  external_ticket_url: string | null;
   evidence: Record<string, unknown>;
   references: string[];
   first_seen: string | null;
@@ -373,6 +538,21 @@ export interface Finding {
   resolved_at: string | null;
   created_at: string;
   asset_hostname: string | null;
+  assignee_email: string | null;
+  assignee_name: string | null;
+  comment_count: number;
+}
+
+export interface FindingComment {
+  id: string;
+  finding_id: string;
+  org_id: string;
+  author_id: string | null;
+  author_email: string | null;
+  author_name: string | null;
+  body: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface FindingStats {
@@ -384,7 +564,7 @@ export interface FindingStats {
   mean_cvss: number | null;
 }
 
-export type FindingSort = "severity" | "cvss" | "created" | "last_seen";
+export type FindingSort = "severity" | "cvss" | "created" | "last_seen" | "due_at";
 
 export interface FindingQuery {
   severity?: Severity[];
@@ -392,6 +572,9 @@ export interface FindingQuery {
   asset_id?: string;
   scan_id?: string;
   cve_id?: string;
+  assignee_id?: string;
+  unassigned?: boolean;
+  overdue?: boolean;
   search?: string;
   open_only?: boolean;
   sort?: FindingSort;
@@ -403,6 +586,8 @@ export interface FindingUpdate {
   status?: FindingStatus;
   severity?: Severity;
   remediation?: string;
+  assignee_id?: string | null;
+  due_at?: string | null;
   notes?: string;
 }
 
@@ -482,6 +667,64 @@ export interface ScanConfig {
   connect_timeout: number;
   rate_limit: number;
   include_wildcards: boolean;
+  enable_takeover_checks: boolean;
+  enable_http_checks: boolean;
+}
+
+export interface SsoProviderConfig {
+  id: string;
+  org_id: string;
+  provider_name: string;
+  issuer_url: string;
+  client_id: string;
+  client_secret_configured: boolean;
+  scopes: string;
+  allowed_domains: string[];
+  auto_provision: boolean;
+  default_role: UserRole;
+  is_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SsoProviderConfigInput {
+  provider_name: string;
+  issuer_url: string;
+  client_id: string;
+  client_secret?: string | null;
+  scopes?: string;
+  allowed_domains?: string[];
+  auto_provision?: boolean;
+  default_role?: UserRole;
+  is_enabled?: boolean;
+}
+
+export interface SsoAuthorizeResponse {
+  authorization_url: string;
+  state: string;
+  provider_name: string;
+}
+
+export interface JiraConfig {
+  id: string;
+  org_id: string;
+  base_url: string;
+  user_email: string;
+  api_token_configured: boolean;
+  project_key: string;
+  issue_type: string;
+  is_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JiraConfigInput {
+  base_url: string;
+  user_email: string;
+  api_token?: string | null;
+  project_key: string;
+  issue_type?: string;
+  is_enabled?: boolean;
 }
 
 export interface Scan {

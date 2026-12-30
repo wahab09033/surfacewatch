@@ -47,7 +47,7 @@ const LINES: Line[] = [
     cve: "CVE-2024-6387",
     severity: "high",
     score: "8.1",
-    text: "regreSSHion — unauth RCE in OpenSSH 9.6p1",
+    text: "regreSSHion: unauth RCE in OpenSSH 9.6p1",
   },
   { kind: "log", time: "09:24:20", stage: "ports", text: "vpn.acme-corp.example → 203.0.113.61" },
   {
@@ -56,7 +56,7 @@ const LINES: Line[] = [
     cve: "CVE-2023-4966",
     severity: "critical",
     score: "9.4",
-    text: "CitrixBleed — session token disclosure",
+    text: "CitrixBleed: session token disclosure",
   },
   {
     kind: "finding",
@@ -64,7 +64,7 @@ const LINES: Line[] = [
     cve: "CVE-2022-22965",
     severity: "critical",
     score: "9.8",
-    text: "Spring4Shell — RCE via data binding",
+    text: "Spring4Shell: RCE via data binding",
   },
   {
     kind: "finding",
@@ -72,10 +72,11 @@ const LINES: Line[] = [
     cve: "CVE-2023-44487",
     severity: "high",
     score: "7.5",
-    text: "HTTP/2 Rapid Reset — DoS on 8080/tcp",
+    text: "HTTP/2 Rapid Reset: DoS on 8080/tcp",
   },
   { kind: "log", time: "09:24:31", stage: "diff", text: "staging.acme-corp.example is new since Tue", tone: "muted" },
-  { kind: "done", time: "09:24:33", text: "4 findings · 2 critical · 23 assets · 32s" },
+  { kind: "log", time: "09:24:32", stage: "report", text: "queued remediation playbook (PDF/CSV/JSON)", tone: "ok" },
+  { kind: "done", time: "09:24:33", text: "4 findings · 2 critical · 23 assets · report ready" },
 ];
 
 /** 180ms cadence: fast enough not to feel staged, slow enough to read. */
@@ -96,7 +97,7 @@ export function HeroTerminal() {
           <span className="h-2 w-2 rounded-full bg-border-strong" />
           <span className="h-2 w-2 rounded-full bg-border-strong" />
         </span>
-        <span className="ml-1 truncate font-mono text-2xs text-muted">
+        <span className="ml-1 truncate font-mono text-xs text-muted">
           scan · acme-corp.example
         </span>
         <span className="ml-auto flex items-center gap-1.5">
@@ -104,7 +105,7 @@ export function HeroTerminal() {
             <span className="absolute inline-flex h-full w-full rounded-full bg-ok-fg opacity-60 motion-safe:animate-ping" />
             <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-ok-fg" />
           </span>
-          <span className="font-mono text-2xs text-muted">live</span>
+          <span className="font-mono text-xs text-muted">live</span>
         </span>
       </div>
 
@@ -113,7 +114,7 @@ export function HeroTerminal() {
           {LINES.map((line, i) => (
             <li
               key={i}
-              className="animate-fade-in font-mono text-[0.7rem] leading-relaxed sm:text-[0.75rem]"
+              className="animate-fade-in font-mono text-xs leading-relaxed"
               style={{ animationDelay: `${i * STEP_MS}ms`, animationFillMode: "backwards" }}
             >
               <TerminalLine line={line} />
@@ -122,7 +123,7 @@ export function HeroTerminal() {
         </ol>
 
         <div
-          className="mt-1 flex items-center gap-2 font-mono text-[0.7rem] sm:text-[0.75rem]"
+          className="mt-1 flex items-center gap-2 font-mono text-xs leading-relaxed"
           style={{ animationDelay: `${LINES.length * STEP_MS}ms`, animationFillMode: "backwards" }}
         >
           <span className="text-accent">›</span>
@@ -159,7 +160,7 @@ function TerminalLine({ line }: { line: Line }) {
         <span className="shrink-0 text-text">{line.cve}</span>
         <span
           className={cn(
-            "shrink-0 rounded px-1.5 py-0.5 text-[0.6rem] font-medium uppercase tracking-wide",
+            "shrink-0 rounded px-1.5 py-0.5 text-xs font-medium uppercase tracking-wide",
             SEVERITY_CLASS[line.severity],
           )}
         >

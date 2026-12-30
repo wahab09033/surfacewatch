@@ -202,8 +202,8 @@ export function ErrorState({
       illustration={
         <Art label="A warning triangle">
           <path d="M44 18l26 46H18l26-46z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-          <path d="M44 34v14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className="text-accent" />
-          <circle cx="44" cy="55" r="1.75" fill="currentColor" className="text-accent" />
+          <path d="M44 34v14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className="text-destructive" />
+          <circle cx="44" cy="55" r="1.75" fill="currentColor" className="text-destructive" />
         </Art>
       }
       title="Could not load this"

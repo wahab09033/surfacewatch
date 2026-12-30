@@ -63,3 +63,6 @@ backups/
 .idea/
 .vscode/
 *.swp
+
+# Vercel local link metadata
+.vercel/

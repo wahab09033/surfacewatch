@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -44,7 +45,90 @@ STAGE = "cve_correlator"
 _RATE_DELAY_NO_KEY = 6.5
 _RATE_DELAY_WITH_KEY = 0.7
 _CACHE_PREFIX = "cve:lookup:"
+_KEV_CACHE_KEY = "cve:cisa_kev:catalog"
+_KEV_TTL_SECONDS = 6 * 3600
+_CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 _MAX_CVES_PER_PRODUCT = 25
+
+_BANNER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("openssh", re.compile(r"OpenSSH[_/\s]+([\d.]+p\d+|[\d.]+)", re.I)),
+    ("nginx", re.compile(r"nginx/([\d.]+)", re.I)),
+    ("apache", re.compile(r"Apache/([\d.]+)", re.I)),
+    ("postgresql", re.compile(r"PostgreSQL\s+([\d.]+)", re.I)),
+    ("mysql", re.compile(r"([\d.]+)-MariaDB|mysql[^\d]+([\d.]+)", re.I)),
+    ("exim", re.compile(r"Exim\s+([\d.]+)", re.I)),
+    ("postfix", re.compile(r"Postfix\s*\(?([\d.]+)?", re.I)),
+    ("dbmail", re.compile(r"DBMail\s+([\d.]+)", re.I)),
+    ("activemq", re.compile(r"ActiveMQ[/\s]+([\d.]+)", re.I)),
+    ("redis", re.compile(r"redis_version:([\d.]+)", re.I)),
+)
+
+
+def _extract_banner_products(ports: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Parse versioned product detections from TCP banners captured by port_scanner."""
+    found: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for p in ports or []:
+        banner = (p.get("banner") or "").strip()
+        if not banner:
+            continue
+        for product, pattern in _BANNER_PATTERNS:
+            match = pattern.search(banner)
+            if not match:
+                continue
+            version = next((g for g in match.groups() if g), None)
+            if not version:
+                continue
+            key = (product, version)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(
+                {
+                    "name": product,
+                    "version": version,
+                    "confidence": 85,
+                    "source": "tcp_banner",
+                    "port": p.get("port"),
+                }
+            )
+    return found
+
+
+def _load_kev_catalog(
+    ctx: ScanContext, client: httpx.Client, redis_client: redis.Redis
+) -> dict[str, dict[str, Any]]:
+    """Fetch and cache the CISA KEV catalog, failing open to empty dict if unreachable."""
+    try:
+        cached = redis_client.get(_KEV_CACHE_KEY)
+        if cached:
+            return json.loads(cached)
+    except (redis.RedisError, json.JSONDecodeError):
+        pass
+
+    try:
+        resp = client.get(_CISA_KEV_URL, headers={"User-Agent": settings.http_user_agent})
+        if resp.status_code != 200:
+            return {}
+        payload = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        ctx.debug(f"CISA KEV feed unavailable; continuing without KEV enrichment ({exc})")
+        return {}
+
+    catalog: dict[str, dict[str, Any]] = {}
+    for vuln in payload.get("vulnerabilities", []):
+        cid = vuln.get("cveID")
+        if cid:
+            catalog[cid] = {
+                "dueDate": vuln.get("dueDate"),
+                "ransomware": vuln.get("knownRansomwareCampaignUse"),
+                "requiredAction": vuln.get("requiredAction"),
+            }
+    try:
+        redis_client.setex(_KEV_CACHE_KEY, _KEV_TTL_SECONDS, json.dumps(catalog))
+    except redis.RedisError:
+        pass
+    return catalog
 
 
 def _cache_key(product: str, version: str) -> str:
@@ -190,9 +274,19 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
                 select(Asset).where(Asset.org_id == ctx.org_id, Asset.hostname.in_(hosts))
             )
         )
-        asset_tech: dict[uuid.UUID, tuple[str, list[dict[str, Any]]]] = {
-            a.id: (a.hostname, list(a.tech_stack or [])) for a in assets
-        }
+        asset_tech: dict[uuid.UUID, tuple[str, list[dict[str, Any]]]] = {}
+        for a in assets:
+            merged_tech = list(a.tech_stack or [])
+            seen_pairs = {
+                ((t.get("name") or "").strip().lower(), (t.get("version") or "").strip())
+                for t in merged_tech
+            }
+            for banner_tech in _extract_banner_products(a.ports):
+                pair = (banner_tech["name"], banner_tech["version"])
+                if pair not in seen_pairs:
+                    merged_tech.append(banner_tech)
+                    seen_pairs.add(pair)
+            asset_tech[a.id] = (a.hostname, merged_tech)
 
     pairs: set[tuple[str, str]] = set()
     for _, technologies in asset_tech.values():
@@ -215,7 +309,9 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
         ctx.debug("No NVD API key configured; throttling to the anonymous rate limit")
 
     lookup: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    kev_catalog: dict[str, dict[str, Any]] = {}
     with safe_client(timeout=30.0, follow_redirects=True) as client:
+        kev_catalog = _load_kev_catalog(ctx, client, redis_client)
         for index, (product, version) in enumerate(sorted(pairs)):
             if ctx.is_cancelled():
                 ctx.log("Scan cancelled; stopping CVE correlation")
@@ -256,8 +352,26 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
                     continue
 
                 for entry in lookup.get((name, version), []):
-                    severity = Severity.from_cvss(entry["cvss_score"])
+                    kev_info = kev_catalog.get(entry["cve_id"])
+                    is_kev = kev_info is not None
+                    severity = Severity.CRITICAL if is_kev else Severity.from_cvss(entry["cvss_score"])
+                    remediation = _remediation_for(name, version, entry["cve_id"])
+                    if is_kev:
+                        due = kev_info.get("dueDate") or "immediate"
+                        action = kev_info.get("requiredAction") or ""
+                        remediation = f"[CISA KEV | Due {due}] {action} {remediation}".strip()
                     title = f"{entry['cve_id']} in {name} {version} on {hostname}"
+                    evidence = {
+                        "product": name,
+                        "version": version,
+                        "hostname": hostname,
+                        "published": entry.get("published"),
+                        "detection_confidence": tech.get("confidence"),
+                        "is_kev": is_kev,
+                    }
+                    if is_kev:
+                        evidence["kev_due_date"] = kev_info.get("dueDate")
+                        evidence["kev_ransomware"] = kev_info.get("ransomware")
                     stmt = (
                         pg_insert(Finding)
                         .values(
@@ -271,18 +385,12 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
                             cvss_vector=entry["cvss_vector"],
                             severity=severity,
                             description=entry["description"][:8000] or None,
-                            remediation=_remediation_for(name, version, entry["cve_id"]),
+                            remediation=remediation,
                             source=STAGE,
                             fingerprint=Finding.build_fingerprint(
                                 asset_id=asset_id, title=title, cve_id=entry["cve_id"]
                             ),
-                            evidence={
-                                "product": name,
-                                "version": version,
-                                "hostname": hostname,
-                                "published": entry.get("published"),
-                                "detection_confidence": tech.get("confidence"),
-                            },
+                            evidence=evidence,
                             references=entry["references"],
                             first_seen=now,
                             last_seen=now,
@@ -326,7 +434,7 @@ def run(self, payload: dict[str, Any]) -> dict[str, Any]:
                             },
                         )
 
-                    if is_new and severity == Severity.CRITICAL:
+                    if is_new:
                         new_critical.append(
                             {
                                 "finding_id": str(row.id),

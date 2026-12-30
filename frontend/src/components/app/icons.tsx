@@ -278,6 +278,28 @@ export function ApiIcon() {
   );
 }
 
+/** Audit trail — timeline entries. */
+export function AuditIcon() {
+  return (
+    <svg {...props}>
+      <path d="M5.5 4h8M5.5 8h8M5.5 12h6" />
+      <circle cx="2.75" cy="4" r="0.75" fill="currentColor" stroke="none" />
+      <circle cx="2.75" cy="8" r="0.75" fill="currentColor" stroke="none" />
+      <circle cx="2.75" cy="12" r="0.75" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** Key — programmatic credentials / MFA. */
+export function KeyIcon() {
+  return (
+    <svg {...props}>
+      <circle cx="5.2" cy="8" r="2.7" />
+      <path d="M7.9 8H14v2M11.5 8v2" />
+    </svg>
+  );
+}
+
 /** The product mark: a stylised aperture. Monochrome, single stroke. */export function Logo({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">

@@ -1,14 +1,38 @@
 """Request/response models. These are the API contract — ORM objects never
 cross the wire directly."""
 
+from schemas.alert import (
+    NotificationChannelCreate,
+    NotificationChannelOut,
+    NotificationChannelUpdate,
+)
 from schemas.asset import AssetCreate, AssetOut, AssetSummary, AssetUpdate
+from schemas.audit import AuditLogOut
 from schemas.auth import (
+    AccountDeleteRequest,
+    ApiKeyCreate,
+    ApiKeyCreatedOut,
+    ApiKeyOut,
+    InvitationAcceptRequest,
+    InvitationCreate,
+    InvitationCreatedOut,
+    InvitationOut,
     LoginRequest,
+    MfaBackupCodesOut,
+    MfaChallengeOut,
+    MfaConfirmRequest,
+    MfaDisableRequest,
+    MfaLoginVerifyRequest,
+    MfaSetupOut,
+    OrganisationDeleteRequest,
+    PasswordForgotRequest,
+    PasswordResetConfirm,
     RefreshRequest,
     RegisterRequest,
     TokenPair,
     UserInvite,
     UserOut,
+    UserRoleUpdate,
 )
 from schemas.common import Message, PaginatedResponse
 from schemas.domain import (
@@ -17,25 +41,54 @@ from schemas.domain import (
     DomainVerificationOut,
     DomainVerifyResult,
 )
-from schemas.finding import FindingOut, FindingStatsOut, FindingUpdate
+from schemas.finding import (
+    FindingCommentCreate,
+    FindingCommentOut,
+    FindingOut,
+    FindingStatsOut,
+    FindingUpdate,
+)
 from schemas.report import ReportOut, ReportRequest
 from schemas.scan import ScanConfig, ScanCreate, ScanLogOut, ScanOut
 
 __all__ = [
+    "AccountDeleteRequest",
+    "ApiKeyCreate",
+    "ApiKeyCreatedOut",
+    "ApiKeyOut",
     "AssetCreate",
     "AssetOut",
     "AssetSummary",
     "AssetUpdate",
+    "AuditLogOut",
     "DomainAdd",
     "DomainVerificationList",
     "DomainVerificationOut",
     "DomainVerifyResult",
+    "FindingCommentCreate",
+    "FindingCommentOut",
     "FindingOut",
     "FindingStatsOut",
     "FindingUpdate",
+    "InvitationAcceptRequest",
+    "InvitationCreate",
+    "InvitationCreatedOut",
+    "InvitationOut",
     "LoginRequest",
     "Message",
+    "MfaBackupCodesOut",
+    "MfaChallengeOut",
+    "MfaConfirmRequest",
+    "MfaDisableRequest",
+    "MfaLoginVerifyRequest",
+    "MfaSetupOut",
+    "NotificationChannelCreate",
+    "NotificationChannelOut",
+    "NotificationChannelUpdate",
+    "OrganisationDeleteRequest",
     "PaginatedResponse",
+    "PasswordForgotRequest",
+    "PasswordResetConfirm",
     "RefreshRequest",
     "RegisterRequest",
     "ReportOut",
@@ -47,4 +100,5 @@ __all__ = [
     "TokenPair",
     "UserInvite",
     "UserOut",
+    "UserRoleUpdate",
 ]

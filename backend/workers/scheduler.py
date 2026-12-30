@@ -318,17 +318,22 @@ def prune_old_data() -> dict[str, int]:
 
 
 async def _recheck(
-    pairs: list[tuple[uuid.UUID, str, str]]
+    pairs: list[tuple[uuid.UUID, str, str, str]]
 ) -> dict[uuid.UUID, tuple[bool, str | None]]:
-    """Re-run the TXT challenge for each (id, domain, token) triple."""
-    from core.dns_verify import check_domain_token
+    """Re-run the active challenge (DNS TXT or HTTPS .well-known) for each claim."""
+    from core.dns_verify import check_domain_http_token, check_domain_token
 
     semaphore = asyncio.Semaphore(_REVERIFY_CONCURRENCY)
 
-    async def one(claim_id: uuid.UUID, domain: str, token: str):
+    async def one(claim_id: uuid.UUID, domain: str, token: str, method: str):
         async with semaphore:
             try:
-                return claim_id, await check_domain_token(domain, token)
+                result = (
+                    await check_domain_http_token(domain, token)
+                    if method == "http"
+                    else await check_domain_token(domain, token)
+                )
+                return claim_id, result
             except Exception as exc:  # noqa: BLE001 — one bad domain must not end the sweep
                 logger.warning("Re-verification of %s raised: %s", domain, exc)
                 return claim_id, None
@@ -338,11 +343,11 @@ async def _recheck(
 
 @shared_task(name="workers.scheduler.reverify_domains")
 def reverify_domains() -> dict[str, int]:
-    """Weekly re-check of every verified domain's DNS challenge.
+    """Weekly re-check of every verified domain's DNS or HTTPS challenge.
 
     This is the control that closes the gap in a one-time check. Verification
-    proves ownership at a moment; domains change hands, and a record that has
-    since been removed is the signal that the claim is stale. Scanning someone
+    proves ownership at a moment; domains change hands, and a record or file that
+    has since been removed is the signal that the claim is stale. Scanning someone
     else's domain because they let the registration lapse is exactly the
     liability this feature exists to avoid.
 
@@ -355,7 +360,7 @@ def reverify_domains() -> dict[str, int]:
 
     with session_scope() as session:
         pairs = [
-            (row.id, row.domain, row.token)
+            (row.id, row.domain, row.token, row.verification_method or "dns")
             for row in session.scalars(
                 select(DomainVerification).where(
                     DomainVerification.status == DomainVerificationStatus.VERIFIED
@@ -384,10 +389,10 @@ def reverify_domains() -> dict[str, int]:
             counters["failed"] += 1
             claim.consecutive_failures += 1
             claim.last_error = error
-            # A DNS failure we could not complete is not evidence of anything,
-            # so it is reported and counted but never accumulates toward
-            # revocation.
-            if error and "Could not check DNS" in error:
+            # A lookup/reachability failure we could not complete is not evidence
+            # of anything, so it is reported and counted but never accumulates
+            # toward revocation.
+            if error and ("Could not check DNS" in error or "Could not reach https://" in error):
                 counters["unresolved"] += 1
                 continue
             if not _should_revoke(claim):
@@ -419,9 +424,10 @@ def _revoke(session: Session, claim: DomainVerification) -> None:
         # so an in-place .remove() is silently dropped at commit.
         org.verified_domains = [d for d in (org.verified_domains or []) if d and d != claim.domain]
 
+        method_label = "HTTPS .well-known" if claim.verification_method == "http" else "DNS"
         reason = (
             f"The domain {claim.domain} failed {claim.consecutive_failures} consecutive "
-            "DNS re-checks and is no longer verified. Re-verify it to resume."
+            f"{method_label} re-checks and is no longer verified. Re-verify it to resume."
         )
         for schedule in session.scalars(
             select(ScanSchedule).where(

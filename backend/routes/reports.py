@@ -7,11 +7,12 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy import desc, func, select
 
 from config import settings
+from core.audit import add_audit_log
 from core.deps import AnalystDep, CurrentUserDep, DbDep, PaginationDep
 from models import (
     Asset,
@@ -146,7 +147,9 @@ async def dashboard(current: CurrentUserDep, db: DbDep) -> DashboardOut:
     status_code=status.HTTP_202_ACCEPTED,
     summary="Generate a report",
 )
-async def create_report(body: ReportRequest, current: AnalystDep, db: DbDep) -> Report:
+async def create_report(
+    body: ReportRequest, request: Request, current: AnalystDep, db: DbDep
+) -> Report:
     if body.scan_id:
         scan = await db.scalar(
             select(Scan).where(Scan.id == body.scan_id, Scan.org_id == current.org_id)
@@ -175,6 +178,19 @@ async def create_report(body: ReportRequest, current: AnalystDep, db: DbDep) -> 
         summary={"filters": body.model_dump(mode="json")},
     )
     db.add(report)
+    await db.flush()
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="report.requested",
+        resource_type="report",
+        resource_id=report.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"format": body.format, "title": report.title},
+    )
     await db.commit()
     await db.refresh(report)
 
@@ -269,7 +285,9 @@ async def download_report(report_id: uuid.UUID, current: CurrentUserDep, db: DbD
 
 
 @router.delete("/{report_id}", response_model=Message, summary="Delete a report")
-async def delete_report(report_id: uuid.UUID, current: AnalystDep, db: DbDep) -> Message:
+async def delete_report(
+    report_id: uuid.UUID, request: Request, current: AnalystDep, db: DbDep
+) -> Message:
     report = await db.scalar(
         select(Report).where(Report.id == report_id, Report.org_id == current.org_id)
     )
@@ -284,6 +302,18 @@ async def delete_report(report_id: uuid.UUID, current: AnalystDep, db: DbDep) ->
         except OSError:
             pass  # row still goes away; orphaned file is swept by ops
 
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="report.deleted",
+        resource_type="report",
+        resource_id=report.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"title": report.title, "format": report.format},
+    )
     await db.delete(report)
     await db.commit()
     return Message(detail="Report deleted")

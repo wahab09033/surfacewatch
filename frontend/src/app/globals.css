@@ -3,120 +3,193 @@
 @tailwind utilities;
 
 /**
- * Design tokens.
- *
- * Exact values from the product spec. Light and dark are peers — dark is not a
- * filtered version of light, and both were picked so severity tints stay legible
- * against their own background.
+ * Precision Teal + Carbon/Bone Design System (shadcn semantic tokens + /impeccable).
+ * Zero gradients, >= 4.5:1 WCAG AA typography contrast, >= 12px text floor, single calm accent.
  */
 :root {
-  --bg: #ffffff;
-  --surface: #f7f7f8;
-  --surface-hover: #f0f0f2;
-  --border: #e4e4e8;
-  --border-strong: #d4d4da;
-  --text: #111113;
-  --muted: #8c8c99;
-  --accent: #ff6363;
-  --accent-hover: #f24f4f;
-  --accent-subtle: #fff0f0;
+  /* Official shadcn semantic tokens (Light) */
+  --background: #ffffff;
+  --foreground: #111318;
+  --card: #ffffff;
+  --card-foreground: #111318;
+  --popover: #ffffff;
+  --popover-foreground: #111318;
+  --primary: #0d7a5f;
+  --primary-foreground: #ffffff;
+  --secondary: #f6f7f9;
+  --secondary-foreground: #111318;
+  --muted: #575b66;
+  --muted-foreground: #575b66;
+  --muted-surface: #f6f7f9;
+  --accent: #0d7a5f;
+  --accent-foreground: #ffffff;
+  --accent-hover: #0a664f;
+  --accent-subtle: #e6f4f0;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --border: #e2e5eb;
+  --border-strong: #c8ced8;
+  --input: #e2e5eb;
+  --ring: #0d7a5f;
+  --radius: 6px;
 
-  /* Tinted background, dark text. Reads as a label, not a warning light. */
+  /* Compatibility aliases */
+  --bg: var(--background);
+  --surface: var(--secondary);
+  --surface-hover: #eef0f4;
+  --text: var(--foreground);
+
+  /* Muted severity pills (kept strictly away from brand teal accent) */
   --sev-critical-bg: #fde8e8;
   --sev-critical-fg: #8f1d1d;
   --sev-high-bg: #feeee0;
   --sev-high-fg: #8a4116;
   --sev-medium-bg: #fdf4dc;
   --sev-medium-fg: #7a5a12;
-  --sev-low-bg: #e8f1fd;
-  --sev-low-fg: #1c4a80;
-  --sev-info-bg: #eeeef1;
-  --sev-info-fg: #55555f;
+  --sev-low-bg: #eceff4;
+  --sev-low-fg: #3d4a5c;
+  --sev-info-bg: #eef0f4;
+  --sev-info-fg: #4b5260;
 
-  --ok-bg: #e6f5ec;
-  --ok-fg: #1a6136;
+  --ok-bg: #e6f4f0;
+  --ok-fg: #0d7a5f;
   --warn-bg: #fdf4dc;
   --warn-fg: #7a5a12;
 
-  --scrollbar: #d4d4da;
+  --scrollbar: #c8ced8;
 }
 
 .dark {
-  --bg: #111113;
-  --surface: #18181b;
-  --surface-hover: #1f1f23;
-  --border: #2e2e34;
-  --border-strong: #3d3d45;
-  --text: #fafafa;
-  --muted: #52525e;
-  --accent: #ff6363;
-  --accent-hover: #ff7a7a;
-  --accent-subtle: #2a1618;
+  /* Official shadcn semantic tokens (Dark Carbon) */
+  --background: #0b0d10;
+  --foreground: #f4f5f8;
+  --card: #12151b;
+  --card-foreground: #f4f5f8;
+  --popover: #181c24;
+  --popover-foreground: #f4f5f8;
+  --primary: #34c798;
+  --primary-foreground: #05130e;
+  --secondary: #181c24;
+  --secondary-foreground: #f4f5f8;
+  --muted: #9298a8;
+  --muted-foreground: #9298a8;
+  --muted-surface: #12151b;
+  --accent: #34c798;
+  --accent-foreground: #05130e;
+  --accent-hover: #46d6a8;
+  --accent-subtle: #102821;
+  --destructive: #e5534b;
+  --destructive-foreground: #ffffff;
+  --border: #222733;
+  --border-strong: #32394a;
+  --input: #222733;
+  --ring: #34c798;
 
-  /* Dark mode inverts the relationship — a muted wash with a light readable
-     foreground. Still no neon: these sit close to the surface colour. */
+  /* Compatibility aliases */
+  --bg: var(--background);
+  --surface: var(--card);
+  --surface-hover: #1c212b;
+  --text: var(--foreground);
+
+  /* Dark severity pills: deep neutral washes + luminous legible foregrounds */
   --sev-critical-bg: #351a1c;
   --sev-critical-fg: #f5a3a3;
   --sev-high-bg: #341f14;
   --sev-high-fg: #f0b48a;
   --sev-medium-bg: #2e2616;
   --sev-medium-fg: #e0c887;
-  --sev-low-bg: #17233a;
-  --sev-low-fg: #9dbde8;
-  --sev-info-bg: #232329;
-  --sev-info-fg: #a1a1ad;
+  --sev-low-bg: #1e2530;
+  --sev-low-fg: #b2c2d9;
+  --sev-info-bg: #20242c;
+  --sev-info-fg: #a4aab8;
 
-  --ok-bg: #14291d;
-  --ok-fg: #86ce9f;
+  --ok-bg: #102821;
+  --ok-fg: #34c798;
   --warn-bg: #2e2616;
   --warn-fg: #e0c887;
 
-  --scrollbar: #3d3d45;
+  --scrollbar: #32394a;
 }
 
 * {
   border-color: var(--border);
+  box-sizing: border-box;
 }
 
 html {
-  /* The muted grey is a deliberate mid-tone; sub-pixel smoothing makes it look
-     washed out on dark backgrounds. */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-
-  /* For the in-page anchors on the landing page. Harmless in the console,
-     which has no same-page anchor links. */
   scroll-behavior: smooth;
 }
 
-/* The landing navbar is sticky and ~57px tall, so an anchor jump would put the
-   section heading underneath it. Applied to the scroll target rather than to
-   the nav so the offset travels with the thing being scrolled to. */
 .scroll-section {
   scroll-margin-top: 5rem;
 }
 
 body {
-  background-color: var(--bg);
-  color: var(--text);
+  background-color: var(--background);
+  background-image: none;
+  color: var(--foreground);
+  font-family: var(--font-sans), "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* Tabular figures everywhere numbers are compared in a column — risk scores,
-   CVSS, port counts. Without this, digits shift width and columns jitter. */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+/* Zero AI-slop gradient fills across UI surfaces */
+.flat-surface {
+  background-image: none !important;
+}
+
+/* Tabular numerals for telemetry alignment */
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
 ::selection {
-  background-color: var(--accent);
-  color: #ffffff;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
-/* Focus ring: accent outline, no glow. Only shown for keyboard users. */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Subtle & fast micro-interactions matching motion/react physics */
+a,
+button,
+.nav-item,
+.shadcn-btn {
+  transition:
+    transform 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+a:hover:not([aria-disabled="true"]):not(.no-lift),
+button:hover:not(:disabled):not(.no-lift),
+.nav-item:hover:not(.no-lift),
+.shadcn-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+a:active:not([aria-disabled="true"]):not(.no-lift),
+button:active:not(:disabled):not(.no-lift),
+.nav-item:active:not(.no-lift),
+.shadcn-btn:active:not(:disabled) {
+  transform: scale(0.98) translateY(0);
+  transition-duration: 0.08s;
 }
 
 ::-webkit-scrollbar {
@@ -128,14 +201,13 @@ body {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar);
-  border: 3px solid var(--bg);
+  border: 3px solid var(--background);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
+  background: var(--muted-foreground);
 }
 
-/* Terminal output. A fixed line height keeps autoscroll maths honest. */
 .terminal-line {
   font-variant-ligatures: none;
   line-height: 1.5rem;
@@ -145,9 +217,14 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   html {
-    /* Smooth scrolling is vestibular-trigger motion, and the rules below only
-       cover animations and transitions — scroll-behavior needs saying. */
     scroll-behavior: auto;
+  }
+
+  a:hover,
+  button:hover,
+  a:active,
+  button:active {
+    transform: none !important;
   }
 
   *,
@@ -156,11 +233,6 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-    /* Delays too, not just durations. The landing page's terminal stages its
-       lines in with per-line animation-delay and fill-mode: backwards, so a
-       surviving delay would leave each line *invisible* until its turn — the
-       staged motion this query exists to remove, with the content hidden
-       meanwhile. Zeroing the delay is what makes it appear complete at once. */
     animation-delay: 0.01ms !important;
     transition-delay: 0.01ms !important;
   }

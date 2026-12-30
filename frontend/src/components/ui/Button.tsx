@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "motion/react";
 import { forwardRef } from "react";
 
 import {
@@ -17,7 +18,6 @@ type Size = ButtonSize;
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
-  /** Shows the busy affordance and blocks further input. */
   busy?: boolean;
   fullWidth?: boolean;
 }
@@ -26,15 +26,26 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   { variant = "secondary", size = "md", busy = false, fullWidth, className, children, disabled, type, ...rest },
   ref,
 ) {
+  const isDisabled = Boolean(disabled || busy);
+  const {
+    onAnimationStart: _onAnimStart,
+    onDrag: _onDrag,
+    onDragEnd: _onDragEnd,
+    onDragStart: _onDragStart,
+    ...buttonAttrs
+  } = rest;
+
   return (
-    <button
+    <motion.button
       ref={ref}
-      // A button inside a form defaults to submit, which turns a stray "Cancel"
-      // into an accidental save. Callers opt into submit explicitly.
       type={type ?? "button"}
-      disabled={disabled || busy}
+      disabled={isDisabled}
       aria-busy={busy || undefined}
+      whileHover={isDisabled ? undefined : { y: -1 }}
+      whileTap={isDisabled ? undefined : { scale: 0.98 }}
+      transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
       className={cn(
+        "no-lift",
         BUTTON_BASE,
         "disabled:cursor-not-allowed disabled:opacity-50",
         BUTTON_VARIANTS[variant],
@@ -42,21 +53,14 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         fullWidth && "w-full",
         className,
       )}
-      {...rest}
+      {...buttonAttrs}
     >
       {busy ? <BusyDots /> : null}
       {children}
-    </button>
+    </motion.button>
   );
 });
 
-/**
- * Three pulsing dots rather than a rotating spinner.
- *
- * Spinners are banned as loading affordances in this design system; on a button
- * we still need to say "working", but without implying page-level indeterminate
- * progress.
- */
 function BusyDots() {
   return (
     <span className="flex items-center gap-[3px]" aria-hidden="true">
@@ -71,7 +75,6 @@ function BusyDots() {
   );
 }
 
-/** Square icon-only button. The accessible label is mandatory. */
 export const IconButton = forwardRef<
   HTMLButtonElement,
   Omit<ButtonProps, "fullWidth"> & { "aria-label": string }

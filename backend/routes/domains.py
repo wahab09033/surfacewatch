@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import func, select
 
 from config import settings
+from core.audit import add_audit_log
 from core.deps import AdminDep, AnalystDep, DbDep
-from core.dns_verify import check_domain_token
+from core.dns_verify import check_domain_http_token, check_domain_token
 from core.ratelimit import DOMAIN_VERIFY_ORG, enforce
 from models import DomainVerification, DomainVerificationStatus, Organisation
 from models.base import utcnow
@@ -27,6 +28,7 @@ from schemas.domain import (
     DomainAdd,
     DomainVerificationList,
     DomainVerificationOut,
+    DomainVerifyRequest,
     DomainVerifyResult,
 )
 
@@ -110,7 +112,7 @@ async def list_domains(current: AnalystDep, db: DbDep) -> DomainVerificationList
     summary="Claim a domain and get its DNS challenge",
 )
 async def add_domain(
-    body: DomainAdd, current: AdminDep, db: DbDep
+    body: DomainAdd, request: Request, current: AdminDep, db: DbDep
 ) -> DomainVerificationOut:
     """Register a claim on a domain. This grants nothing until it is verified.
 
@@ -154,6 +156,19 @@ async def add_domain(
         domain=body.domain,
     )
     db.add(claim)
+    await db.flush()
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="domain.added",
+        resource_type="domain",
+        resource_id=claim.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"domain": claim.domain},
+    )
     await db.commit()
     await db.refresh(claim)
     return DomainVerificationOut.from_row(claim)
@@ -162,12 +177,16 @@ async def add_domain(
 @router.post(
     "/{claim_id}/verify",
     response_model=DomainVerifyResult,
-    summary="Check DNS for the challenge record and verify the domain",
+    summary="Check DNS TXT or HTTPS .well-known challenge and verify the domain",
 )
 async def verify_domain(
-    claim_id: uuid.UUID, current: AdminDep, db: DbDep
+    claim_id: uuid.UUID,
+    request: Request,
+    current: AdminDep,
+    db: DbDep,
+    body: DomainVerifyRequest | None = None,
 ) -> DomainVerifyResult:
-    """Look for the TXT record and, if it is there, grant scanning authority.
+    """Look for the DNS TXT record or HTTPS .well-known file and grant scope.
 
     On success the claim and ``Organisation.verified_domains`` are written in one
     transaction. They must not diverge: a VERIFIED claim whose domain never
@@ -175,17 +194,18 @@ async def verify_domain(
     the reverse is a scannable domain with no proof behind it.
     """
     claim = await _load_claim(db, claim_id, current.org_id)
+    method = body.method if body is not None else "dns"
 
     # Short-circuited before the rate limiter so re-checking an already-verified
-    # domain costs neither a DNS query nor budget.
+    # domain costs neither a DNS/HTTP lookup nor budget.
     if claim.is_verified:
         return DomainVerifyResult(
             verified=True, verification=DomainVerificationOut.from_row(claim)
         )
 
     # Expired challenge tokens are rotated, not rejected: the user must publish
-    # a fresh value, and only the current DNS owner can do that. Rotation
-    # happens before any DNS query, so it spends no rate-limit budget.
+    # a fresh value, and only the current owner can do that. Rotation
+    # happens before any lookup, so it spends no rate-limit budget.
     if claim.token_expires_at is None or utcnow() >= claim.token_expires_at:
         claim.token = new_token()
         claim.token_expires_at = utcnow() + TOKEN_TTL
@@ -193,7 +213,7 @@ async def verify_domain(
         claim.last_checked_at = utcnow()
         claim.last_error = (
             "The verification token expired before the check ran. A new token "
-            "has been issued — publish the new record value and verify again."
+            "has been issued — publish the new value and verify again."
         )
         await db.commit()
         await db.refresh(claim)
@@ -207,11 +227,16 @@ async def verify_domain(
         )
 
     # Consumes budget per attempt, not per failure: the cost being limited is the
-    # outbound DNS query, which is spent either way.
+    # outbound DNS query or HTTPS fetch, which is spent either way.
     await enforce(DOMAIN_VERIFY_ORG, str(current.org_id))
 
-    result = await check_domain_token(claim.domain, claim.token)
+    result = (
+        await check_domain_http_token(claim.domain, claim.token)
+        if method == "http"
+        else await check_domain_token(claim.domain, claim.token)
+    )
     claim.last_checked_at = utcnow()
+    claim.verification_method = method
 
     if not result.ok:
         claim.status = DomainVerificationStatus.FAILED
@@ -231,6 +256,18 @@ async def verify_domain(
     claim.last_error = None
     claim.consecutive_failures = 0
     _grant(org, claim.domain)
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="domain.verified",
+        resource_type="domain",
+        resource_id=claim.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"domain": claim.domain, "method": method},
+    )
     await db.commit()
     await db.refresh(claim)
 
@@ -244,7 +281,9 @@ async def verify_domain(
     response_model=Message,
     summary="Remove a domain and revoke its scanning authority",
 )
-async def delete_domain(claim_id: uuid.UUID, current: AdminDep, db: DbDep) -> Message:
+async def delete_domain(
+    claim_id: uuid.UUID, request: Request, current: AdminDep, db: DbDep
+) -> Message:
     """Drop the claim and take the domain out of scope.
 
     This revokes authorisation immediately: in-flight scans already past their
@@ -255,6 +294,18 @@ async def delete_domain(claim_id: uuid.UUID, current: AdminDep, db: DbDep) -> Me
     domain = claim.domain
 
     _revoke(org, domain)
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="domain.deleted",
+        resource_type="domain",
+        resource_id=claim.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"domain": domain},
+    )
     await db.delete(claim)
     await db.commit()
 

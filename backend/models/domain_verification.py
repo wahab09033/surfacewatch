@@ -42,6 +42,11 @@ CHALLENGE_LABEL = "_surfacewatch-challenge"
 # under our own label it does not, so the bare token is enough.
 APEX_PREFIX = "surfacewatch-verification="
 
+# Static plain-text challenge file over HTTPS for domains hosted on shared
+# PaaS platforms (*.vercel.app, *.netlify.app, *.github.io) where the customer
+# controls deployed files rather than the parent DNS zone.
+WELL_KNOWN_PATH = "/.well-known/surfacewatch-verification.txt"
+
 # 32 bytes of entropy -> 43 URL-safe characters. The token is a bearer secret in
 # the weak sense that anyone who can read it and write DNS for the domain can
 # verify it — but writing DNS for the domain *is* the thing being proven, so
@@ -105,6 +110,9 @@ class DomainVerification(Base, TimestampMixin):
         default=DomainVerificationStatus.PENDING,
         server_default=DomainVerificationStatus.PENDING.value,
     )
+    verification_method: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="dns", server_default="dns"
+    )
 
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(
@@ -136,6 +144,11 @@ class DomainVerification(Base, TimestampMixin):
     def apex_record_value(self) -> str:
         """The value to use if publishing on the apex instead of ``record_name``."""
         return f"{APEX_PREFIX}{self.token}"
+
+    @property
+    def well_known_url(self) -> str:
+        """HTTPS challenge file location for PaaS / HTTP verification."""
+        return f"https://{self.domain}{WELL_KNOWN_PATH}"
 
     @property
     def is_verified(self) -> bool:

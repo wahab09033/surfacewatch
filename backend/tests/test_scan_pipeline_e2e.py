@@ -56,7 +56,7 @@ def _register(tc: TestClient) -> dict[str, str]:
             "org_name": "pipeline corp",
             "domain": "pipeline-e2e.example",
             "email": "owner@pipeline-e2e.example",
-            "password": "correct-horse-battery-staple-7",
+            "password": "Correct-Horse-Battery-Staple-7!",
         },
     )
     assert resp.status_code in (200, 201), resp.text

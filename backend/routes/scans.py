@@ -6,17 +6,18 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
+from core.audit import add_audit_log
 from core.deps import AnalystDep, CurrentUserDep, DbDep, PaginationDep
 from core.events import publish, terminal_event
 from core.scoring import OutOfScopeError, assert_in_scope
 from models import Organisation, Scan, ScanLog, ScanStatus
 from schemas.common import Message, PaginatedResponse
-from schemas.scan import ScanCreate, ScanLogOut, ScanOut
+from schemas.scan import ALL_MODULES, ScanCreate, ScanLogOut, ScanOut
 
 router = APIRouter(prefix="/api/scans", tags=["scans"])
 
@@ -41,13 +42,86 @@ async def _get_scan_or_404(scan_id: uuid.UUID, org_id: uuid.UUID, db: AsyncSessi
     return scan
 
 
+async def _enforce_concurrency_cap(org_id: uuid.UUID, db: AsyncSession) -> None:
+    """Guard against a single tenant saturating the worker pool."""
+    active = await db.scalar(
+        select(func.count(Scan.id)).where(
+            Scan.org_id == org_id,
+            Scan.status.in_([ScanStatus.QUEUED, ScanStatus.RUNNING]),
+        )
+    )
+    if (active or 0) >= settings.max_concurrent_scans_per_org:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"You already have {active} scans queued or running "
+                f"(limit {settings.max_concurrent_scans_per_org}). Wait for one to finish."
+            ),
+        )
+
+
+async def _persist_and_dispatch(
+    *,
+    db: AsyncSession,
+    request: Request,
+    current: AnalystDep,
+    target: str,
+    config: dict,
+    action: str,
+    dispatch_fn,
+) -> ScanOut:
+    scan = Scan(
+        org_id=current.org_id,
+        created_by=current.id,
+        target=target,
+        status=ScanStatus.QUEUED,
+        config=config,
+    )
+    db.add(scan)
+    await db.flush()
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action=action,
+        resource_type="scan",
+        resource_id=scan.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"target": target},
+    )
+    await db.commit()
+    await db.refresh(scan)
+
+    try:
+        task = dispatch_fn(scan)
+    except Exception as exc:
+        logger.exception("Failed to dispatch scan %s to the broker", scan.id)
+        scan.status = ScanStatus.FAILED
+        scan.completed_at = datetime.now(timezone.utc)
+        scan.error = f"Could not queue the scan: {exc.__class__.__name__}"
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The scan queue is unavailable right now. Please try again shortly.",
+        ) from exc
+
+    scan.celery_task_id = task.id
+    await db.commit()
+    await db.refresh(scan)
+    return _to_out(scan)
+
+
 @router.post(
     "",
     response_model=ScanOut,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Queue a new scan",
 )
-async def create_scan(body: ScanCreate, current: AnalystDep, db: DbDep) -> ScanOut:
+async def create_scan(
+    body: ScanCreate, request: Request, current: AnalystDep, db: DbDep
+) -> ScanOut:
     org = await db.scalar(select(Organisation).where(Organisation.id == current.org_id))
     if org is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organisation not found")
@@ -61,68 +135,60 @@ async def create_scan(body: ScanCreate, current: AnalystDep, db: DbDep) -> ScanO
     except OutOfScopeError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
-    active = await db.scalar(
-        select(func.count(Scan.id)).where(
-            Scan.org_id == current.org_id,
-            Scan.status.in_([ScanStatus.QUEUED, ScanStatus.RUNNING]),
-        )
-    )
-    # Guard against a single tenant saturating the worker pool. The limit is a
-    # setting rather than a constant here because workers.scheduler enforces the
-    # same ceiling on scheduled scans, and two copies of one limit drift.
-    if (active or 0) >= settings.max_concurrent_scans_per_org:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                f"You already have {active} scans queued or running "
-                f"(limit {settings.max_concurrent_scans_per_org}). Wait for one to finish."
-            ),
-        )
+    await _enforce_concurrency_cap(current.org_id, db)
 
-    scan = Scan(
-        org_id=current.org_id,
-        created_by=current.id,
-        target=target,
-        status=ScanStatus.QUEUED,
-        config=body.config.model_dump(),
-    )
-    db.add(scan)
-    await db.commit()
-    await db.refresh(scan)
-
-    # Import here: the API process should not pull in worker deps at startup.
     from workers.orchestrator import dispatch_scan
 
-    # The row is committed before the broker call, because the worker needs to
-    # be able to load it the moment the task is picked up — a task that arrives
-    # before its row exists is a race we would lose. That ordering means a
-    # broker failure here leaves a committed scan behind, so it has to be
-    # cleaned up explicitly: an unreachable Redis would otherwise strand the
-    # scan in "queued" forever, showing a customer a scan that no worker will
-    # ever run and that counts against their concurrency limit.
-    try:
-        task = dispatch_scan(
-            scan_id=scan.id, org_id=current.org_id, target=target, config=scan.config
-        )
-    except Exception as exc:
-        logger.exception("Failed to dispatch scan %s to the broker", scan.id)
-        scan.status = ScanStatus.FAILED
-        scan.completed_at = datetime.now(timezone.utc)
-        # Class name only. The message from kombu carries the broker host and
-        # port, and this field is rendered in the tenant's console — the full
-        # detail belongs in the log line above, not in customer-visible output.
-        scan.error = f"Could not queue the scan: {exc.__class__.__name__}"
-        await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The scan queue is unavailable right now. Please try again shortly.",
-        ) from exc
+    return await _persist_and_dispatch(
+        db=db,
+        request=request,
+        current=current,
+        target=target,
+        config=body.config.model_dump(),
+        action="scan.created",
+        dispatch_fn=lambda s: dispatch_scan(
+            scan_id=s.id, org_id=current.org_id, target=target, config=s.config
+        ),
+    )
 
-    scan.celery_task_id = task.id
-    await db.commit()
-    await db.refresh(scan)
 
-    return _to_out(scan)
+@router.post(
+    "/sandbox",
+    response_model=ScanOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Queue an isolated cyber-range sandbox scan (zero external traffic)",
+)
+async def create_sandbox_scan(
+    request: Request, current: AnalystDep, db: DbDep
+) -> ScanOut:
+    """Launch a safe, deterministic scan against ``lab.democorp.example``.
+
+    Designed for live evaluation without compromising the verified-domain scope
+    gate: runs on real Celery workers, Redis Pub/Sub, WebSockets, and Postgres,
+    while emitting zero network packets to any external host.
+    """
+    await _enforce_concurrency_cap(current.org_id, db)
+
+    from workers.sandbox import SANDBOX_TARGET, dispatch_sandbox_scan
+
+    sandbox_config = {
+        "sandbox": True,
+        "modules": list(ALL_MODULES),
+        "port_profile": "top-1000",
+        "enable_takeover_checks": True,
+        "enable_http_checks": True,
+    }
+    return await _persist_and_dispatch(
+        db=db,
+        request=request,
+        current=current,
+        target=SANDBOX_TARGET,
+        config=sandbox_config,
+        action="scan.sandbox_created",
+        dispatch_fn=lambda s: dispatch_sandbox_scan(
+            scan_id=s.id, org_id=current.org_id, config=s.config
+        ),
+    )
 
 
 @router.get("", response_model=PaginatedResponse[ScanOut], summary="List scans")
@@ -208,7 +274,9 @@ async def get_scan_logs(
 
 
 @router.post("/{scan_id}/cancel", response_model=ScanOut, summary="Cancel a running scan")
-async def cancel_scan(scan_id: uuid.UUID, current: AnalystDep, db: DbDep) -> ScanOut:
+async def cancel_scan(
+    scan_id: uuid.UUID, request: Request, current: AnalystDep, db: DbDep
+) -> ScanOut:
     scan = await _get_scan_or_404(scan_id, current.org_id, db)
     if scan.status.is_terminal:
         raise HTTPException(
@@ -224,6 +292,18 @@ async def cancel_scan(scan_id: uuid.UUID, current: AnalystDep, db: DbDep) -> Sca
     scan.status = ScanStatus.CANCELLED
     scan.completed_at = datetime.now(timezone.utc)
     scan.current_stage = None
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="scan.cancelled",
+        resource_type="scan",
+        resource_id=scan.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"target": scan.target},
+    )
     await db.commit()
     await db.refresh(scan)
 
@@ -233,13 +313,27 @@ async def cancel_scan(scan_id: uuid.UUID, current: AnalystDep, db: DbDep) -> Sca
 
 
 @router.delete("/{scan_id}", response_model=Message, summary="Delete a scan and its logs")
-async def delete_scan(scan_id: uuid.UUID, current: AnalystDep, db: DbDep) -> Message:
+async def delete_scan(
+    scan_id: uuid.UUID, request: Request, current: AnalystDep, db: DbDep
+) -> Message:
     scan = await _get_scan_or_404(scan_id, current.org_id, db)
     if scan.status in {ScanStatus.QUEUED, ScanStatus.RUNNING}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cancel the scan before deleting it",
         )
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="scan.deleted",
+        resource_type="scan",
+        resource_id=scan.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"target": scan.target},
+    )
     await db.delete(scan)
     await db.commit()
     return Message(detail="Scan deleted")

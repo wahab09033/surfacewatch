@@ -43,8 +43,17 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "DOMAIN_VERIFY_ORG",
+    "LOGIN_ACCOUNT",
+    "LOGIN_IP",
+    "MFA_ACCOUNT",
+    "MFA_IP",
+    "PASSWORD_RESET_ACCOUNT",
+    "PASSWORD_RESET_IP",
+    "PASSWORD_USER",
     "RateLimit",
     "RateLimitRule",
+    "REFRESH_IP",
+    "REGISTER_IP",
     "account_identity",
     "assert_under",
     "clear_failures",
@@ -220,6 +229,16 @@ REGISTER_IP = RateLimitRule("register:ip", settings.rate_limit_register_per_ip, 
 REFRESH_IP = RateLimitRule("refresh:ip", settings.rate_limit_refresh_per_ip, _WINDOW)
 PASSWORD_USER = RateLimitRule(
     "password:user", settings.rate_limit_login_failures_per_account, _WINDOW
+)
+PASSWORD_RESET_IP = RateLimitRule(
+    "password_reset:ip", settings.rate_limit_password_reset_per_ip, _WINDOW
+)
+PASSWORD_RESET_ACCOUNT = RateLimitRule(
+    "password_reset:account", settings.rate_limit_password_reset_per_ip, _WINDOW
+)
+MFA_IP = RateLimitRule("mfa:ip", settings.rate_limit_mfa_per_ip, _WINDOW)
+MFA_ACCOUNT = RateLimitRule(
+    "mfa:account", settings.rate_limit_mfa_failures_per_account, _WINDOW
 )
 
 # Keyed on the organisation id, not an IP. Every caller here is authenticated, so

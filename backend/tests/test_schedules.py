@@ -34,7 +34,7 @@ from models.scan_schedule import initial_next_run, next_occurrence
 # synchronous.
 
 SCHEDULES = "/api/schedules"
-PASSWORD = "correct-horse-battery-staple-7"
+PASSWORD = "Correct-Horse-Battery-Staple-7!"
 
 # 2026-09-24 is a Thursday. Fixed rather than "now" so the weekday cases below
 # are readable and cannot drift with the calendar.

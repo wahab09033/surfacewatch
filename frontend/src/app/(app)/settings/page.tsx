@@ -1,39 +1,38 @@
 "use client";
 
 /**
- * Settings: organisation, team, appearance, account.
- *
- * Every section here is bounded by what routes/auth.py actually exposes. The
- * organisation record is read-only because there is no PATCH for it, roles
- * cannot be edited after invite for the same reason, and the API-keys section
- * says so plainly rather than shipping a generator that posts nowhere.
+ * Settings: organisation, account security (password, MFA), alert routing,
+ * API keys, domain scope, team & invitations, and GDPR deletion.
  */
 
 import { useCallback, useState } from "react";
 
-import { PlusIcon, RefreshIcon, TrashIcon } from "@/components/app/icons";
+import { AlertChannelsPanel } from "@/components/app/AlertChannelsPanel";
+import { ApiKeysPanel } from "@/components/app/ApiKeysPanel";
+import { PASSWORD_HINT, validatePassword } from "@/components/app/AuthLayout";
+import { DangerZonePanel } from "@/components/app/DangerZonePanel";
 import { DomainsPanel } from "@/components/app/DomainsPanel";
-import { Chip } from "@/components/ui/Badge";
-import { Button, IconButton } from "@/components/ui/Button";
-import { DetailRow, PageHeader, Panel } from "@/components/ui/Card";
-import { EmptyState, ErrorState, NoMembersArt } from "@/components/ui/EmptyState";
-import { Input, Select } from "@/components/ui/Input";
-import { ConfirmModal, Modal } from "@/components/ui/Modal";
-import { Mono } from "@/components/ui/Mono";
+import { IntegrationsPanel } from "@/components/app/IntegrationsPanel";
+import { CheckIcon, CopyIcon, PlusIcon, RefreshIcon, TrashIcon } from "@/components/app/icons";
+import { MfaSection } from "@/components/app/MfaPanel";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import type { ThemePreference } from "@/components/providers/ThemeProvider";
 import { useToast } from "@/components/providers/ToastProvider";
+import { Chip } from "@/components/ui/Badge";
+import { Button, IconButton } from "@/components/ui/Button";
+import { DetailRow, PageHeader, Panel } from "@/components/ui/Card";
+import { EmptyState, ErrorState, NoMembersArt } from "@/components/ui/EmptyState";
+import { Input, Select, ToggleGroup } from "@/components/ui/Input";
+import { ConfirmModal, Modal } from "@/components/ui/Modal";
+import { Mono } from "@/components/ui/Mono";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { TBody, TD, TH, THead, TR, TableWrap } from "@/components/ui/Table";
 import { ApiError, api } from "@/lib/api";
 import { cn, formatDateTime, formatRelative, pluralise, titleCase } from "@/lib/format";
 import { useQuery } from "@/lib/hooks";
-import type { User, UserRole } from "@/lib/types";
+import type { OrgInvitation, User, UserRole } from "@/lib/types";
 import { USER_ROLES } from "@/lib/types";
-
-/** Mirrors schemas/auth.py::_PASSWORD_MIN. */
-const PASSWORD_MIN = 12;
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "system", label: "Match system" },
@@ -42,8 +41,8 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
 ];
 
 const ROLE_DESCRIPTION: Record<UserRole, string> = {
-  owner: "Full control, including billing and other owners.",
-  admin: "Manages the team and every scan.",
+  owner: "Full control over organisation settings, security policies, and ownership.",
+  admin: "Manages the team, alert channels, domains, and every scan.",
   analyst: "Runs scans and triages findings.",
   viewer: "Read-only access to assets and findings.",
 };
@@ -55,7 +54,7 @@ export default function SettingsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Settings"
-        description="Your organisation, your team, and how this console behaves."
+        description="Your organisation, account security, alert channels, and team access."
       />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -88,22 +87,14 @@ export default function SettingsPage() {
               </DetailRow>
             </dl>
           )}
-          {/*
-            Scope is a safety control, not a preference: it is what stops a scan
-            being pointed at a host the org has no authorisation to touch. It is
-            self-service — the workflow lives in the Scanning scope panel below —
-            but the gate is a DNS record, not a form field, so this says what the
-            list on screen means and where it is changed.
-          */}
           <p className="mt-3 border-t border-border pt-3 text-xs leading-relaxed text-muted">
             Scans are refused against hosts outside these domains, and every subdomain beneath a
             verified domain is in scope too. The list is managed under{" "}
-            <span className="font-medium text-text">Scanning scope</span> below, where a domain is
-            granted only after you prove ownership by publishing a DNS record.
+            <span className="font-medium text-text">Scanning scope</span> below.
           </p>
         </Panel>
 
-        <Panel title="Account" subtitle="You, on this organisation.">
+        <Panel title="Account & security" subtitle="Credentials, two-factor authentication, and role.">
           {!user ? (
             <SkeletonList rows={3} />
           ) : (
@@ -128,6 +119,9 @@ export default function SettingsPage() {
               <div className="mt-3 border-t border-border pt-3">
                 <PasswordSection />
               </div>
+              <div className="mt-3 border-t border-border pt-3">
+                <MfaSection />
+              </div>
             </>
           )}
         </Panel>
@@ -137,31 +131,23 @@ export default function SettingsPage() {
         </Panel>
 
         <SlackPanel />
-
-        <ApiKeysPanel />
       </div>
 
-      {/*
-        Full width, outside the two-column grid: the DNS records a claim has to
-        show are long monospace strings, and a half-width column breaks them
-        across three lines each.
-      */}
+      <AlertChannelsPanel />
+
+      <IntegrationsPanel />
+
+      <ApiKeysPanel />
+
       <DomainsPanel />
 
       <TeamPanel />
+
+      <DangerZonePanel />
     </div>
   );
 }
 
-/**
- * Slack alerting.
- *
- * Two things shape this section. The API never returns the stored URL — it is a
- * bearer credential for the customer's channel — so there is no "edit" state to
- * populate: you either see a redacted hint or you paste a new URL. And a webhook
- * revoked inside Slack still looks configured here, which is why the test button
- * exists: the alternative way to discover that is missing a real critical alert.
- */
 function SlackPanel() {
   const { organisation, refreshUser, hasRole } = useAuth();
   const { toast } = useToast();
@@ -173,8 +159,6 @@ function SlackPanel() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
 
-  // Admin+ to match the backend gate. A viewer being able to redirect security
-  // alerts to a channel they control is a plausible way to hide an intrusion.
   const canEdit = hasRole("admin");
   const configured = organisation?.slack_webhook_configured ?? false;
 
@@ -208,8 +192,6 @@ function SlackPanel() {
       await api.auth.testSlackWebhook();
       toast("Test message sent — check the channel", "success");
     } catch (err) {
-      // The reason matters: a revoked webhook and a deleted channel need
-      // different fixes, and both look identical from here otherwise.
       toast(err instanceof ApiError ? err.message : "The webhook could not be reached.", "error");
     } finally {
       setTesting(false);
@@ -231,7 +213,7 @@ function SlackPanel() {
   }, [refreshUser, toast]);
 
   return (
-    <Panel title="Slack alerts" subtitle="Where critical findings get announced.">
+    <Panel title="Legacy Slack webhook" subtitle="Quick org-level webhook for critical CVE alerts.">
       {!organisation ? (
         <SkeletonList rows={2} />
       ) : (
@@ -246,13 +228,7 @@ function SlackPanel() {
             </DetailRow>
             {configured && organisation.slack_webhook_hint ? (
               <DetailRow label="Webhook">
-                {/*
-                  A redacted hint, not the URL. The API deliberately never sends
-                  the secret back, so there is nothing here to copy or leak —
-                  this is only enough of the path to recognise which integration
-                  it is.
-                */}
-                <Mono className="text-2xs">{organisation.slack_webhook_hint}</Mono>
+                <Mono className="text-xs">{organisation.slack_webhook_hint}</Mono>
               </DetailRow>
             ) : null}
           </dl>
@@ -268,7 +244,7 @@ function SlackPanel() {
                 placeholder="https://hooks.slack.com/services/T00/B00/xxxx"
                 value={url}
                 error={error ?? undefined}
-                hint="Slack → Apps → Incoming Webhooks → Add to Slack. Only hooks.slack.com URLs are accepted."
+                hint="Only hooks.slack.com URLs are accepted here. For Teams, Discord, Email, PagerDuty, or severity routing, use Alert routing channels below."
                 onChange={(event) => {
                   setUrl(event.target.value);
                   setError(null);
@@ -297,15 +273,9 @@ function SlackPanel() {
             </div>
           ) : (
             <p className="mt-3 border-t border-border pt-3 text-xs leading-relaxed text-muted">
-              The webhook URL is a credential for a channel the whole team reads, so only admins and
-              owners can change it.
+              Only admins and owners can modify alert webhooks.
             </p>
           )}
-
-          <p className="mt-3 text-xs leading-relaxed text-muted">
-            A message is posted when a scan raises a critical finding, with the title, affected host,
-            CVE ID and CVSS score. Findings below critical are not announced.
-          </p>
         </>
       )}
 
@@ -314,7 +284,7 @@ function SlackPanel() {
         onClose={() => setConfirmRemove(false)}
         onConfirm={remove}
         title="Disconnect Slack?"
-        description="Critical findings will stop being announced. Nothing else changes, and you can reconnect with a new webhook URL at any time."
+        description="Critical findings will stop being announced on this webhook. Custom alert routing channels remain active."
         confirmLabel="Disconnect"
         busy={removing}
       />
@@ -326,9 +296,7 @@ function RoleChip({ role }: { role: UserRole }) {
   return (
     <span
       className={cn(
-        "inline-flex h-5 items-center rounded border px-1.5 text-2xs font-medium",
-        // Owner is the only role with an irreversible blast radius, so it is the
-        // only one that gets the accent. The rest stay neutral.
+        "inline-flex h-5 items-center rounded border px-1.5 text-xs font-medium",
         role === "owner"
           ? "border-accent-subtle bg-accent-subtle text-accent"
           : "border-border bg-surface text-muted",
@@ -360,44 +328,12 @@ function ThemeSection() {
         <span className="inline-block h-4 w-4 rounded border border-border bg-bg" aria-hidden="true" />
         <span className="inline-block h-4 w-4 rounded border border-border bg-surface" aria-hidden="true" />
         <span className="inline-block h-4 w-4 rounded border border-border bg-accent" aria-hidden="true" />
-        <span>Background, surface, accent.</span>
+        <span>Background, surface, precision teal.</span>
       </div>
     </div>
   );
 }
 
-/**
- * API keys.
- *
- * The backend has no key-issuing endpoint — nothing in routes/ mints, lists or
- * revokes one. Rendering a generator here would produce a button that posts to
- * a 404, so this states the position instead. Bearer tokens from /auth/login
- * are the supported programmatic path today.
- */
-function ApiKeysPanel() {
-  return (
-    <Panel title="API keys" subtitle="For scripting against SurfaceWatch.">
-      <div className="rounded border border-dashed border-border bg-surface px-3 py-3">
-        <p className="text-sm text-text">Not available yet</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted">
-          This deployment has no key-issuing endpoint, so there is nothing to generate or revoke
-          here. Until one exists, authenticate scripts with a bearer token from{" "}
-          <Mono className="text-2xs">POST /api/auth/login</Mono> and rotate it with{" "}
-          <Mono className="text-2xs">POST /api/auth/refresh</Mono>.
-        </p>
-      </div>
-    </Panel>
-  );
-}
-
-/**
- * Password change.
- *
- * The backend bumps `token_version` on success, which invalidates every issued
- * token — including the one this browser is holding. So a success here has to
- * sign the user out rather than leave them on a page whose next request will
- * 401.
- */
 function PasswordSection() {
   const { toast } = useToast();
   const { logout } = useAuth();
@@ -415,8 +351,9 @@ function PasswordSection() {
     setError(null);
   }
 
+  const passwordIssue = next.length > 0 ? validatePassword(next) : null;
   const mismatch = confirm.length > 0 && next !== confirm;
-  const valid = current.length > 0 && next.length >= PASSWORD_MIN && next === confirm;
+  const valid = current.length > 0 && validatePassword(next) === null && next === confirm;
 
   async function submit() {
     setBusy(true);
@@ -438,12 +375,14 @@ function PasswordSection() {
     <>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-sm text-text">Password</p>
+          <p className="text-sm font-medium text-text">Password</p>
           <p className="text-xs text-muted">
             Changing it signs out every other session on this account.
           </p>
         </div>
-        <Button onClick={() => setOpen(true)}>Change</Button>
+        <Button size="sm" onClick={() => setOpen(true)}>
+          Change
+        </Button>
       </div>
 
       <Modal
@@ -494,7 +433,8 @@ function PasswordSection() {
             value={next}
             onChange={(event) => setNext(event.target.value)}
             autoComplete="new-password"
-            hint={`At least ${PASSWORD_MIN} characters, with a letter and a digit.`}
+            error={passwordIssue ?? undefined}
+            hint={PASSWORD_HINT}
             required
           />
           <Input
@@ -512,29 +452,53 @@ function PasswordSection() {
   );
 }
 
-/**
- * Team.
- *
- * Invite and deactivate only — there is no role-update endpoint, so a member's
- * role is fixed at invite time. Removal is a soft deactivate on the backend
- * (is_active false, token_version bumped), and the copy says so rather than
- * implying the record is deleted.
- */
 function TeamPanel() {
   const { user, hasRole } = useAuth();
   const { toast } = useToast();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<User | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
+  const [revokingInviteId, setRevokingInviteId] = useState<string | null>(null);
+  const [manualInviteUrl, setManualInviteUrl] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const canManage = hasRole("admin");
 
   const members = useQuery<User[]>(
     useCallback((signal) => api.auth.users(signal), []),
     [],
   );
 
-  const canManage = hasRole("admin");
+  const invitations = useQuery<OrgInvitation[]>(
+    useCallback(
+      (signal) => (canManage ? api.auth.invitations.list(signal) : Promise.resolve([])),
+      [canManage],
+    ),
+    [canManage],
+  );
+
   const items = members.data ?? [];
   const active = items.filter((member) => member.is_active).length;
+  const pendingInvites = (invitations.data ?? []).filter((inv) => inv.status === "pending");
+
+  const editableRoleOptions = USER_ROLES.filter(
+    (value) => value !== "owner" || user?.role === "owner",
+  ).map((value) => ({ value, label: titleCase(value) }));
+
+  async function changeRole(member: User, nextRole: UserRole) {
+    if (nextRole === member.role) return;
+    setUpdatingRoleId(member.id);
+    try {
+      await api.auth.updateUserRole(member.id, nextRole);
+      toast(`Updated ${member.email} to ${titleCase(nextRole)}`, "success");
+      members.reload();
+    } catch (caught) {
+      toast(caught instanceof ApiError ? caught.message : "Could not change member role", "error");
+    } finally {
+      setUpdatingRoleId(null);
+    }
+  }
 
   async function confirmRemove() {
     if (!pendingRemove) return;
@@ -554,6 +518,26 @@ function TeamPanel() {
     }
   }
 
+  async function revokeInvite(inv: OrgInvitation) {
+    setRevokingInviteId(inv.id);
+    try {
+      await api.auth.invitations.revoke(inv.id);
+      toast(`Revoked invitation for ${inv.email}`, "success");
+      invitations.reload();
+    } catch (caught) {
+      toast(caught instanceof ApiError ? caught.message : "Could not revoke invitation", "error");
+    } finally {
+      setRevokingInviteId(null);
+    }
+  }
+
+  async function copyInviteUrl() {
+    if (!manualInviteUrl) return;
+    await navigator.clipboard.writeText(manualInviteUrl);
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 2000);
+  }
+
   return (
     <Panel
       title="Team"
@@ -564,19 +548,48 @@ function TeamPanel() {
       }
       action={
         <div className="flex items-center gap-1">
-          <IconButton aria-label="Refresh team" onClick={members.reload} disabled={members.refreshing}>
+          <IconButton
+            aria-label="Refresh team"
+            onClick={() => {
+              members.reload();
+              invitations.reload();
+            }}
+            disabled={members.refreshing}
+          >
             <RefreshIcon />
           </IconButton>
           {canManage ? (
             <Button variant="primary" size="sm" onClick={() => setInviteOpen(true)}>
               <PlusIcon />
-              Add member
+              Invite member
             </Button>
           ) : null}
         </div>
       }
       flush
     >
+      {manualInviteUrl ? (
+        <div className="border-b border-border bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-text">
+                SMTP email is not configured on this server — share this one-time invitation link:
+              </p>
+              <Mono className="mt-1 block break-all text-xs text-muted">{manualInviteUrl}</Mono>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={() => void copyInviteUrl()}>
+                {copiedInvite ? <CheckIcon /> : <CopyIcon />}
+                {copiedInvite ? "Copied" : "Copy link"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setManualInviteUrl(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {members.loading ? (
         <div className="p-4">
           <SkeletonList rows={3} />
@@ -587,11 +600,11 @@ function TeamPanel() {
         <EmptyState
           illustration={<NoMembersArt />}
           title="No team members"
-          description="Add the people who need access to this organisation's attack surface."
+          description="Invite the people who need access to this organisation's attack surface."
           action={
             canManage ? (
               <Button variant="primary" onClick={() => setInviteOpen(true)}>
-                Add member
+                Invite member
               </Button>
             ) : undefined
           }
@@ -601,7 +614,8 @@ function TeamPanel() {
           <THead>
             <TR>
               <TH>Member</TH>
-              <TH width="110px">Role</TH>
+              <TH width="150px">Role</TH>
+              <TH width="100px">2FA</TH>
               <TH width="110px">State</TH>
               <TH align="right" width="140px">
                 Last sign-in
@@ -614,69 +628,123 @@ function TeamPanel() {
             </TR>
           </THead>
           <TBody>
-            {items.map((member) => (
-              <TR key={member.id}>
-                <TD>
-                  <span className="flex flex-col gap-0.5">
-                    <span className="text-sm text-text">
-                      {member.full_name ?? "—"}
-                      {member.id === user?.id ? (
-                        <span className="ml-1.5 text-xs text-muted">(you)</span>
-                      ) : null}
-                    </span>
-                    <Mono muted className="text-2xs">
-                      {member.email}
-                    </Mono>
-                  </span>
-                </TD>
-                <TD>
-                  <RoleChip role={member.role} />
-                </TD>
-                <TD>
-                  {member.is_active ? (
-                    <span className="text-sm text-text">Active</span>
-                  ) : (
-                    <span className="text-sm text-muted">Deactivated</span>
-                  )}
-                </TD>
-                <TD align="right">
-                  <span
-                    className="whitespace-nowrap text-xs text-muted"
-                    title={formatDateTime(member.last_login_at)}
-                  >
-                    {member.last_login_at ? formatRelative(member.last_login_at) : "Never"}
-                  </span>
-                </TD>
-                {canManage ? (
+            {items.map((member) => {
+              const canEditMemberRole =
+                canManage &&
+                member.id !== user?.id &&
+                member.is_active &&
+                (member.role !== "owner" || user?.role === "owner");
+              return (
+                <TR key={member.id}>
                   <TD>
-                    {/*
-                      The backend rejects deactivating yourself with a 400, and
-                      an already-deactivated member has nothing to deactivate.
-                      Both are hidden rather than shown failing.
-                    */}
-                    {member.id !== user?.id && member.is_active ? (
-                      <IconButton
-                        aria-label={`Deactivate ${member.email}`}
-                        size="sm"
-                        onClick={() => setPendingRemove(member)}
-                      >
-                        <TrashIcon />
-                      </IconButton>
-                    ) : null}
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-sm text-text">
+                        {member.full_name ?? "—"}
+                        {member.id === user?.id ? (
+                          <span className="ml-1.5 text-xs text-muted">(you)</span>
+                        ) : null}
+                      </span>
+                      <Mono muted className="text-xs">
+                        {member.email}
+                      </Mono>
+                    </span>
                   </TD>
-                ) : null}
-              </TR>
-            ))}
+                  <TD>
+                    {canEditMemberRole ? (
+                      <Select
+                        aria-label={`Role for ${member.email}`}
+                        value={member.role}
+                        options={editableRoleOptions}
+                        onValueChange={(value) => void changeRole(member, value as UserRole)}
+                        disabled={updatingRoleId === member.id}
+                        wrapperClassName="w-[125px]"
+                      />
+                    ) : (
+                      <RoleChip role={member.role} />
+                    )}
+                  </TD>
+                  <TD>
+                    {member.mfa_enabled ? (
+                      <Chip className="border-ok-fg/25 bg-ok-bg text-ok-fg">On</Chip>
+                    ) : (
+                      <span className="text-xs text-muted">Off</span>
+                    )}
+                  </TD>
+                  <TD>
+                    {member.is_active ? (
+                      <span className="text-sm text-text">Active</span>
+                    ) : (
+                      <span className="text-sm text-muted">Deactivated</span>
+                    )}
+                  </TD>
+                  <TD align="right">
+                    <span
+                      className="whitespace-nowrap text-xs text-muted"
+                      title={formatDateTime(member.last_login_at)}
+                    >
+                      {member.last_login_at ? formatRelative(member.last_login_at) : "Never"}
+                    </span>
+                  </TD>
+                  {canManage ? (
+                    <TD>
+                      {member.id !== user?.id && member.is_active ? (
+                        <IconButton
+                          aria-label={`Deactivate ${member.email}`}
+                          size="sm"
+                          onClick={() => setPendingRemove(member)}
+                        >
+                          <TrashIcon />
+                        </IconButton>
+                      ) : null}
+                    </TD>
+                  ) : null}
+                </TR>
+              );
+            })}
           </TBody>
         </TableWrap>
       )}
 
+      {canManage && pendingInvites.length > 0 ? (
+        <div className="border-t border-border px-4 py-3">
+          <h4 className="text-xs font-medium uppercase tracking-wide text-muted">
+            Pending email invitations ({pendingInvites.length})
+          </h4>
+          <ul className="mt-2 divide-y divide-border rounded border border-border bg-bg">
+            {pendingInvites.map((inv) => (
+              <li key={inv.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Mono className="text-xs">{inv.email}</Mono>
+                  <RoleChip role={inv.role} />
+                  <span className="text-xs text-muted">
+                    Expires {formatDateTime(inv.expires_at)}
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void revokeInvite(inv)}
+                  busy={revokingInviteId === inv.id}
+                >
+                  Revoke
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <InviteModal
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
-        onInvited={() => {
+        onInvited={(inviteUrl) => {
           setInviteOpen(false);
+          if (inviteUrl) {
+            setManualInviteUrl(inviteUrl);
+            setCopiedInvite(false);
+          }
           members.reload();
+          invitations.reload();
         }}
       />
 
@@ -697,14 +765,6 @@ function TeamPanel() {
   );
 }
 
-/**
- * Add a member.
- *
- * The endpoint takes a password rather than sending an invitation email — this
- * deployment has no mailer — so the form sets an initial password the new
- * member changes on first sign-in. The copy is explicit about that rather than
- * calling it an "invite" and leaving them waiting for a mail that never arrives.
- */
 function InviteModal({
   open,
   onClose,
@@ -712,10 +772,11 @@ function InviteModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onInvited: () => void;
+  onInvited: (manualInviteUrl?: string | null) => void;
 }) {
   const { toast } = useToast();
   const { user } = useAuth();
+  const [mode, setMode] = useState<"email" | "direct">("email");
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
@@ -723,7 +784,6 @@ function InviteModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Only an owner may mint another owner; the backend 403s otherwise.
   const roleOptions = USER_ROLES.filter((value) => value !== "owner" || user?.role === "owner").map(
     (value) => ({ value, label: titleCase(value) }),
   );
@@ -736,23 +796,42 @@ function InviteModal({
     setError(null);
   }
 
-  const valid = email.includes("@") && password.length >= PASSWORD_MIN;
+  const passwordIssue = mode === "direct" && password.length > 0 ? validatePassword(password) : null;
+  const valid =
+    email.includes("@") && (mode === "email" || validatePassword(password) === null);
 
   async function submit() {
     setBusy(true);
     setError(null);
+    const normalisedEmail = email.trim().toLowerCase();
     try {
-      await api.auth.invite({
-        email: email.trim().toLowerCase(),
-        password,
-        role,
-        full_name: fullName.trim() || null,
-      });
-      toast(`${email.trim().toLowerCase()} added to the team`, "success");
-      reset();
-      onInvited();
+      if (mode === "email") {
+        const res = await api.auth.invitations.create({
+          email: normalisedEmail,
+          role,
+          full_name: fullName.trim() || null,
+        });
+        toast(
+          res.email_sent
+            ? `Invitation emailed to ${normalisedEmail}`
+            : `Invitation link created for ${normalisedEmail}`,
+          "success",
+        );
+        reset();
+        onInvited(res.invite_url);
+      } else {
+        await api.auth.invite({
+          email: normalisedEmail,
+          password,
+          role,
+          full_name: fullName.trim() || null,
+        });
+        toast(`${normalisedEmail} added to the team`, "success");
+        reset();
+        onInvited(null);
+      }
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Could not add that member.");
+      setError(caught instanceof ApiError ? caught.message : "Could not invite that member.");
     } finally {
       setBusy(false);
     }
@@ -765,8 +844,8 @@ function InviteModal({
         reset();
         onClose();
       }}
-      title="Add a team member"
-      description="Creates the account directly. Share the initial password with them over a channel you trust."
+      title="Invite a team member"
+      description="Send a one-time invitation link or create their account directly with an initial password."
       footer={
         <>
           <Button
@@ -779,7 +858,7 @@ function InviteModal({
             Cancel
           </Button>
           <Button variant="primary" onClick={() => void submit()} busy={busy} disabled={!valid}>
-            Add member
+            {mode === "email" ? "Send invitation" : "Add member"}
           </Button>
         </>
       }
@@ -793,6 +872,17 @@ function InviteModal({
             {error}
           </p>
         ) : null}
+
+        <ToggleGroup
+          value={mode}
+          onValueChange={setMode}
+          className="flex w-full [&>button]:flex-1"
+          options={[
+            { value: "email", label: "Email invitation link" },
+            { value: "direct", label: "Set initial password" },
+          ]}
+        />
+
         <Input
           label="Email"
           type="email"
@@ -810,15 +900,18 @@ function InviteModal({
           onChange={(event) => setFullName(event.target.value)}
           placeholder="Optional"
         />
-        <Input
-          label="Initial password"
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          autoComplete="new-password"
-          hint={`At least ${PASSWORD_MIN} characters, with a letter and a digit. They can change it under Settings.`}
-          required
-        />
+        {mode === "direct" ? (
+          <Input
+            label="Initial password"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="new-password"
+            error={passwordIssue ?? undefined}
+            hint={PASSWORD_HINT}
+            required
+          />
+        ) : null}
         <Select
           label="Role"
           value={role}
@@ -826,15 +919,6 @@ function InviteModal({
           onValueChange={setRole}
           hint={ROLE_DESCRIPTION[role]}
         />
-        {/*
-          There is no endpoint to change a role after the fact, so this is a
-          one-way decision. Worth saying before the button is pressed rather
-          than after.
-        */}
-        <p className="text-xs leading-relaxed text-muted">
-          Roles cannot be changed after the account is created. To move someone between roles,
-          deactivate them and add them again.
-        </p>
       </div>
     </Modal>
   );

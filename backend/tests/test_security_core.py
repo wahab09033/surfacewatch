@@ -224,8 +224,8 @@ def test_risky_port_outweighs_expected_web_port():
 
 
 def test_password_round_trip():
-    h = hash_password("correct-horse-battery-staple-7")
-    assert verify_password("correct-horse-battery-staple-7", h)
+    h = hash_password("Correct-Horse-Battery-Staple-7!")
+    assert verify_password("Correct-Horse-Battery-Staple-7!", h)
     assert not verify_password("wrong-password-9", h)
 
 

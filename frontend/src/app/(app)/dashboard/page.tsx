@@ -8,7 +8,8 @@ import { BlastRadiusMap } from "@/components/app/BlastRadiusMap";
 import { AssetsIcon, FindingsIcon, RefreshIcon, ScanIcon } from "@/components/app/icons";
 import { RiskScore, ScanStatusBadge, SeverityBadge } from "@/components/ui/Badge";
 import { IconButton } from "@/components/ui/Button";
-import { PageHeader, Panel, ProportionBar, StatCard } from "@/components/ui/Card";
+import { buttonClass } from "@/components/ui/buttonStyles";
+import { PageHeader, Panel, ProportionBar, StatCard, TelemetryStrip } from "@/components/ui/Card";
 import { EmptyState, ErrorState, NoAssetsArt, NoFindingsArt, NoScansArt } from "@/components/ui/EmptyState";
 import { CveId, Hostname, Mono } from "@/components/ui/Mono";
 import { Skeleton, SkeletonList, SkeletonStat, SkeletonTable } from "@/components/ui/Skeleton";
@@ -100,11 +101,11 @@ export default function DashboardPage() {
     return (
       <div className="flex flex-col gap-4">
         {header}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <TelemetryStrip>
           {Array.from({ length: 4 }, (_, i) => (
             <SkeletonStat key={i} />
           ))}
-        </div>
+        </TelemetryStrip>
         <Panel title="Blast radius" flush>
           <div className="p-4">
             <Skeleton className="h-[460px] w-full rounded" />
@@ -161,10 +162,11 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-4">
       {header}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <TelemetryStrip>
         <StatCard
           label="Assets"
           value={data.assets_total.toLocaleString()}
+          numericValue={data.assets_total}
           delta={
             data.assets_new_7d > 0
               ? `${data.assets_new_7d} new in the last 7 days`
@@ -176,6 +178,7 @@ export default function DashboardPage() {
         <StatCard
           label="Open findings"
           value={data.findings_open.toLocaleString()}
+          numericValue={data.findings_open}
           delta={data.findings_open > 0 ? <ProportionBar segments={segments} className="mt-1" /> : "Nothing outstanding"}
           tone={data.findings_open > 0 ? "warn" : "ok"}
           icon={<FindingsIcon />}
@@ -184,6 +187,7 @@ export default function DashboardPage() {
         <StatCard
           label="Running scans"
           value={data.scans_running.toLocaleString()}
+          numericValue={data.scans_running}
           delta={`${data.scans_last_7d} ${pluralise(data.scans_last_7d, "scan")} in the last 7 days`}
           tone={data.scans_running > 0 ? "accent" : "neutral"}
           icon={<ScanIcon />}
@@ -192,6 +196,8 @@ export default function DashboardPage() {
         <StatCard
           label="Mean risk score"
           value={data.mean_risk_score.toFixed(1)}
+          numericValue={data.mean_risk_score}
+          decimals={1}
           delta={
             data.assets_total > 0
               ? `Across ${data.assets_total.toLocaleString()} ${pluralise(data.assets_total, "asset")}`
@@ -199,7 +205,7 @@ export default function DashboardPage() {
           }
           tone={data.mean_risk_score >= 60 ? "warn" : "neutral"}
         />
-      </div>
+      </TelemetryStrip>
 
       <Panel
         title="Blast radius"
@@ -239,10 +245,7 @@ export default function DashboardPage() {
             title="Nothing to map yet"
             description="Once a scan has found subdomains and resolved them to hosts, this shows which of your names share infrastructure — and what one compromised host would cost you."
             action={
-              <Link
-                href="/scan"
-                className="inline-flex h-8 items-center rounded border border-accent bg-accent px-3 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
-              >
+              <Link href="/scan" className={buttonClass("primary", "md")}>
                 Run a scan
               </Link>
             }
@@ -286,10 +289,7 @@ export default function DashboardPage() {
               title="Nothing scanning right now"
               description="Point SurfaceWatch at a domain to start mapping its attack surface."
               action={
-                <Link
-                  href="/scan"
-                  className="inline-flex h-8 items-center rounded border border-accent bg-accent px-3 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
-                >
+                <Link href="/scan" className={buttonClass("primary", "md")}>
                   Start a scan
                 </Link>
               }
@@ -315,7 +315,7 @@ export default function DashboardPage() {
                         style={{ width: `${Math.min(Math.max(scan.progress, 0), 100)}%` }}
                       />
                     </div>
-                    <Mono muted className="shrink-0 text-2xs">
+                    <Mono muted className="shrink-0 text-xs">
                       {Math.round(scan.progress)}%
                     </Mono>
                   </div>
@@ -437,13 +437,13 @@ export default function DashboardPage() {
                     </TD>
                     <TD>
                       <span className="flex flex-col gap-0.5">
-                        <Mono muted={asset.open_ports.length === 0} className="text-2xs">
+                        <Mono muted={asset.open_ports.length === 0} className="text-xs">
                           {asset.open_ports.length > 0
                             ? `${asset.open_ports.slice(0, 4).join(", ")}${asset.open_ports.length > 4 ? ` +${asset.open_ports.length - 4}` : ""}`
                             : "No open ports"}
                         </Mono>
                         {asset.technologies.length > 0 ? (
-                          <Mono muted className="truncate text-2xs">
+                          <Mono muted className="truncate text-xs">
                             {asset.technologies.slice(0, 3).join(", ")}
                           </Mono>
                         ) : null}
@@ -494,9 +494,9 @@ export default function DashboardPage() {
                         </span>
                         {finding.cve_id ? (
                           <span className="flex items-center gap-2">
-                            <CveId value={finding.cve_id} className="text-2xs" />
+                            <CveId value={finding.cve_id} className="text-xs" />
                             {finding.cvss_score !== null ? (
-                              <Mono muted className="text-2xs">
+                              <Mono muted className="text-xs">
                                 CVSS {finding.cvss_score.toFixed(1)}
                               </Mono>
                             ) : null}

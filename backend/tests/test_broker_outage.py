@@ -35,7 +35,7 @@ async def org(client) -> dict:
             "org_name": "broker test",
             "domain": domain,
             "email": f"owner@{domain}",
-            "password": "correct-horse-battery-staple-7",
+            "password": "Correct-Horse-Battery-Staple-7!",
         },
     )
     assert resp.status_code in (200, 201), resp.text

@@ -184,6 +184,17 @@ class LogLevel(str, enum.Enum):
     ERROR = "error"
 
 
+class NotificationChannelType(str, enum.Enum):
+    """Supported alert delivery transports."""
+
+    SLACK = "slack"
+    TEAMS = "teams"
+    DISCORD = "discord"
+    EMAIL = "email"
+    PAGERDUTY = "pagerduty"
+    WEBHOOK = "webhook"
+
+
 __all__ = [
     "AssetStatus",
     "DomainVerificationStatus",
@@ -191,6 +202,7 @@ __all__ = [
     "Index",
     "JSONB",
     "LogLevel",
+    "NotificationChannelType",
     "OrgScopedMixin",
     "ScanCadence",
     "ScanStatus",

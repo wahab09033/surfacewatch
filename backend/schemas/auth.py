@@ -107,14 +107,96 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    mfa_code: str | None = Field(default=None, max_length=32)
+
+
+class MfaChallengeOut(BaseModel):
+    mfa_required: bool = True
+    mfa_token: str
+    expires_in: int = 300
+
+
+class MfaLoginVerifyRequest(BaseModel):
+    mfa_token: str = Field(min_length=16)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaSetupOut(BaseModel):
+    secret: str
+    otpauth_uri: str
+    issuer: str
+    account: str
+
+
+class MfaConfirmRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=16)
+
+
+class MfaDisableRequest(BaseModel):
+    current_password: str
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaBackupCodesOut(BaseModel):
+    backup_codes: list[str]
+
+
+class PasswordForgotRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=16)
+    new_password: str
+
+    @model_validator(mode="after")
+    def _check_password(self) -> PasswordResetConfirm:
+        _validate_password(self.new_password)
+        return self
+
+
+class UserRoleUpdate(BaseModel):
+    role: UserRole
+
+
+class InvitationCreate(BaseModel):
+    email: EmailStr
+    role: UserRole = UserRole.ANALYST
+    full_name: str | None = Field(default=None, max_length=255)
+
+
+class InvitationAcceptRequest(BaseModel):
+    token: str = Field(min_length=16)
+    password: str
+    full_name: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def _check_password(self) -> InvitationAcceptRequest:
+        _validate_password(self.password, context=_account_context(self.full_name))
+        return self
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    role: UserRole = UserRole.VIEWER
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class AccountDeleteRequest(BaseModel):
+    current_password: str
+
+
+class OrganisationDeleteRequest(BaseModel):
+    current_password: str
+    confirm_org_name: str = Field(min_length=1, max_length=255)
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class TokenPair(BaseModel):
@@ -161,8 +243,48 @@ class UserOut(BaseModel):
     full_name: str | None
     role: UserRole
     is_active: bool
+    mfa_enabled: bool = False
     last_login_at: datetime | None
     created_at: datetime
+
+
+class InvitationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    org_id: uuid.UUID
+    invited_by: uuid.UUID | None
+    email: EmailStr
+    full_name: str | None
+    role: UserRole
+    status: str
+    expires_at: datetime
+    accepted_at: datetime | None
+    created_at: datetime
+
+
+class InvitationCreatedOut(InvitationOut):
+    email_sent: bool = False
+    invite_url: str | None = None
+
+
+class ApiKeyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    org_id: uuid.UUID
+    user_id: uuid.UUID
+    name: str
+    prefix: str
+    role: UserRole
+    last_used_at: datetime | None
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class ApiKeyCreatedOut(ApiKeyOut):
+    api_key: str
 
 
 class OrganisationOut(BaseModel):

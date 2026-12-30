@@ -36,6 +36,7 @@ celery_app = Celery(
         "workers.report_builder",
         "workers.notifier",
         "workers.scheduler",
+        "workers.sandbox",
     ],
 )
 
@@ -61,6 +62,7 @@ celery_app.conf.update(
         # Network-bound scanning work is isolated from report rendering, which
         # is CPU/memory heavy (WeasyPrint) and would otherwise stall scans.
         "workers.orchestrator.*": {"queue": "scans"},
+        "workers.sandbox.*": {"queue": "scans"},
         "workers.subdomain_enum.*": {"queue": "scans"},
         "workers.port_scanner.*": {"queue": "scans"},
         "workers.fingerprinter.*": {"queue": "scans"},

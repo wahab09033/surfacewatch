@@ -101,6 +101,35 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 14
     bcrypt_rounds: int = 12
+    mfa_issuer_name: str = "SurfaceWatch"
+    mfa_encryption_key: str = ""
+    password_reset_expire_minutes: int = 30
+    invite_expire_days: int = 7
+
+    # Optional HttpOnly cookie transport for refresh tokens so browsers do not
+    # need to store long-lived refresh tokens in JavaScript storage.
+    refresh_cookie_enabled: bool = True
+    refresh_cookie_name: str = "sw_refresh_token"
+    refresh_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+
+    # Prometheus /metrics endpoint
+    metrics_enabled: bool = True
+    metrics_token: str = ""
+
+    # --- App URL & Mailer (SMTP) -------------------------------------------
+    # Public frontend URL used when constructing links in password-reset and
+    # team-invitation emails. Distinct from CORS_ORIGINS, which may list several
+    # preview origins.
+    app_public_url: str = "http://localhost:3000"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = "noreply@surfacewatch.local"
+    smtp_from_name: str = "SurfaceWatch"
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    smtp_timeout_seconds: float = 10.0
 
     # --- CORS --------------------------------------------------------------
     cors_origins: str = "http://localhost:3000"
@@ -117,6 +146,9 @@ class Settings(BaseSettings):
     rate_limit_login_failures_per_account: int = 10
     rate_limit_register_per_ip: int = 5
     rate_limit_refresh_per_ip: int = 60
+    rate_limit_password_reset_per_ip: int = 10
+    rate_limit_mfa_per_ip: int = 20
+    rate_limit_mfa_failures_per_account: int = 10
     # Each verification attempt triggers outbound DNS queries against a
     # user-supplied domain, so an unthrottled endpoint is a DNS amplification
     # vector pointed at third parties from our address. Keyed per organisation
@@ -263,8 +295,9 @@ class Settings(BaseSettings):
     ai_remediation_cache_ttl_seconds: int = 604_800  # 7 days
 
     # --- Notifications -----------------------------------------------------
-    # Per-organisation webhooks live on the organisations row; these are the
-    # transport-level knobs that apply to all of them.
+    # Per-organisation webhooks and alert channels live in the database; these
+    # are the transport-level knobs that apply across tenants.
+    notifications_enabled: bool = True
     slack_notifications_enabled: bool = True
     slack_timeout_seconds: float = 10.0
     # Only these severities page anyone. Alerting on medium findings trains
@@ -316,6 +349,11 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def mailer_active(self) -> bool:
+        """True when an SMTP server host is configured."""
+        return bool(self.smtp_host.strip())
 
     @property
     def ai_remediation_active(self) -> bool:

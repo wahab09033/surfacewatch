@@ -1,13 +1,129 @@
 "use client";
 
-/** Form controls. */
+/**
+ * Form controls following shadcn Field / FieldGroup / ToggleGroup composition.
+ */
 
 import { forwardRef, useId } from "react";
 
 import { cn } from "@/lib/format";
 
 const FIELD =
-  "w-full rounded border border-border bg-bg text-sm text-text transition-colors placeholder:text-muted hover:border-border-strong disabled:cursor-not-allowed disabled:bg-surface disabled:text-muted";
+  "w-full rounded border border-input bg-background text-sm text-foreground transition-colors placeholder:text-muted-foreground hover:border-border-strong focus:border-ring disabled:cursor-not-allowed disabled:bg-surface disabled:text-muted-foreground";
+
+export function FieldGroup({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return <div className={cn("flex flex-col gap-4", className)}>{children}</div>;
+}
+
+export function Field({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return <div className={cn("flex flex-col gap-1.5", className)}>{children}</div>;
+}
+
+export function FieldLabel({
+  htmlFor,
+  required,
+  children,
+  className,
+}: {
+  htmlFor?: string;
+  required?: boolean;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <label htmlFor={htmlFor} className={cn("text-xs font-medium text-foreground", className)}>
+      {children}
+      {required ? (
+        <span className="ml-0.5 text-destructive" aria-hidden="true">
+          *
+        </span>
+      ) : null}
+    </label>
+  );
+}
+
+export function FieldDescription({
+  id,
+  children,
+  className,
+}: {
+  id?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <p id={id} className={cn("text-xs leading-snug text-muted-foreground", className)}>
+      {children}
+    </p>
+  );
+}
+
+export function FieldError({
+  id,
+  children,
+  className,
+}: {
+  id?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <p id={id} role="alert" className={cn("text-xs leading-snug text-destructive", className)}>
+      {children}
+    </p>
+  );
+}
+
+export function ToggleGroup<T extends string>({
+  value,
+  options,
+  onValueChange,
+  className,
+}: {
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onValueChange: (next: T) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="group"
+      className={cn("inline-flex rounded border border-border bg-surface p-0.5", className)}
+    >
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onValueChange(opt.value)}
+            className={cn(
+              "rounded px-2.5 py-1 text-xs font-medium transition-colors",
+              active
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 interface FieldShellProps {
   label?: string;
@@ -21,32 +137,19 @@ interface FieldShellProps {
 
 function FieldShell({ label, hint, error, required, htmlFor, children, className }: FieldShellProps) {
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
+    <Field className={className}>
       {label ? (
-        <label htmlFor={htmlFor} className="text-xs font-medium text-text">
+        <FieldLabel htmlFor={htmlFor} required={required}>
           {label}
-          {required ? (
-            <span className="ml-0.5 text-accent" aria-hidden="true">
-              *
-            </span>
-          ) : null}
-        </label>
+        </FieldLabel>
       ) : null}
       {children}
-      {/*
-        The hint is hidden once there is an error: stacking "must be 12+
-        characters" under "Password is too short" says the same thing twice.
-      */}
       {error ? (
-        <p id={`${htmlFor}-error`} role="alert" className="text-xs leading-snug text-accent">
-          {error}
-        </p>
+        <FieldError id={`${htmlFor}-error`}>{error}</FieldError>
       ) : hint ? (
-        <p id={`${htmlFor}-hint`} className="text-xs leading-snug text-muted">
-          {hint}
-        </p>
+        <FieldDescription id={`${htmlFor}-hint`}>{hint}</FieldDescription>
       ) : null}
-    </div>
+    </Field>
   );
 }
 
@@ -54,7 +157,6 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   label?: string;
   hint?: string;
   error?: string;
-  /** Monospace the value — for targets, hostnames, IPs, CVE IDs. */
   mono?: boolean;
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
@@ -79,7 +181,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     >
       <div className="relative flex items-center">
         {leading ? (
-          <span className="pointer-events-none absolute left-2.5 flex text-muted" aria-hidden="true">
+          <span
+            className="pointer-events-none absolute left-2.5 flex text-muted-foreground"
+            aria-hidden="true"
+          >
             {leading}
           </span>
         ) : null}
@@ -91,12 +196,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           className={cn(
             FIELD,
             "h-9 px-2.5",
-            // Boolean(): a ReactNode may be 0 or "", which would leak a falsy
-            // non-boolean into cn() rather than dropping out.
             Boolean(leading) && "pl-8",
             Boolean(trailing) && "pr-9",
             mono && "font-mono text-[0.8125rem] tabular",
-            error && "border-accent",
+            error && "border-destructive focus:border-destructive",
             className,
           )}
           {...rest}
@@ -133,7 +236,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
           FIELD,
           "resize-y px-2.5 py-2 leading-relaxed",
           mono && "font-mono text-[0.8125rem]",
-          error && "border-accent",
+          error && "border-destructive focus:border-destructive",
           className,
         )}
         {...rest}
@@ -158,13 +261,6 @@ export interface SelectProps<T extends string>
   wrapperClassName?: string;
 }
 
-/**
- * A native select.
- *
- * Deliberately not a custom listbox: the native control gets mobile pickers,
- * type-ahead, and screen-reader behaviour for free, and nothing about these
- * menus needs custom rendering.
- */
 export function Select<T extends string>({
   label,
   hint,
@@ -198,7 +294,7 @@ export function Select<T extends string>({
           className={cn(
             FIELD,
             "h-9 cursor-pointer appearance-none pl-2.5 pr-8",
-            error && "border-accent",
+            error && "border-destructive focus:border-destructive",
             className,
           )}
           {...rest}
@@ -215,7 +311,7 @@ export function Select<T extends string>({
           viewBox="0 0 10 10"
           fill="none"
           aria-hidden="true"
-          className="pointer-events-none absolute right-2.5 text-muted"
+          className="pointer-events-none absolute right-2.5 text-muted-foreground"
         >
           <path d="M2 4l3 3 3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
@@ -224,7 +320,6 @@ export function Select<T extends string>({
   );
 }
 
-/** A switch. Used for the scan module toggles. */
 export function Toggle({
   checked,
   onChange,
@@ -254,7 +349,7 @@ export function Toggle({
         onClick={() => onChange(!checked)}
         className={cn(
           "relative mt-0.5 h-[18px] w-8 shrink-0 rounded-full border transition-colors",
-          checked ? "border-accent bg-accent" : "border-border bg-surface",
+          checked ? "border-primary bg-primary" : "border-border bg-surface",
           !disabled && "cursor-pointer",
           disabled && "cursor-not-allowed",
         )}
@@ -262,23 +357,21 @@ export function Toggle({
         <span
           aria-hidden="true"
           className={cn(
-            "absolute top-1/2 block h-3 w-3 -translate-y-1/2 rounded-full bg-white transition-transform",
-            checked ? "translate-x-[16px]" : "translate-x-[2px]",
-            !checked && "border border-border",
+            "absolute top-1/2 block h-3 w-3 -translate-y-1/2 rounded-full transition-transform",
+            checked ? "translate-x-[16px] bg-primary-foreground" : "translate-x-[2px] border border-border bg-background",
           )}
         />
       </button>
       <div className="min-w-0 flex-1">
-        <label htmlFor={fieldId} className={cn("block text-sm text-text", !disabled && "cursor-pointer")}>
+        <label htmlFor={fieldId} className={cn("block text-sm text-foreground", !disabled && "cursor-pointer")}>
           {label}
         </label>
-        {description ? <p className="mt-0.5 text-xs leading-snug text-muted">{description}</p> : null}
+        {description ? <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{description}</p> : null}
       </div>
     </div>
   );
 }
 
-/** A checkbox with a label. */
 export function Checkbox({
   checked,
   onChange,
@@ -303,9 +396,9 @@ export function Checkbox({
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
-        className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent disabled:cursor-not-allowed"
+        className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-primary disabled:cursor-not-allowed"
       />
-      <label htmlFor={fieldId} className="cursor-pointer select-none text-sm text-text">
+      <label htmlFor={fieldId} className="cursor-pointer select-none text-sm text-foreground">
         {label}
       </label>
     </div>

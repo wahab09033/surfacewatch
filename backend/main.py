@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import redis.exceptions
-from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
@@ -23,11 +23,24 @@ from config import settings
 from core.deps import authenticate_websocket
 from core.errors import ErrorHandlingMiddleware, internal_error_response
 from core.events import async_redis, close_async_redis, read_history, scan_channel
+from core.metrics import MetricsMiddleware, render_metrics_response
 from core.request_context import RequestIdMiddleware
 from core.security_headers import SecurityHeadersMiddleware
 from db.database import AsyncSessionLocal, async_engine
 from models import Scan
-from routes import assets, auth, domains, findings, reports, scans, schedules
+from routes import (
+    alerts,
+    assets,
+    audit,
+    auth,
+    domains,
+    findings,
+    integrations,
+    reports,
+    scans,
+    schedules,
+    sso,
+)
 
 logging.basicConfig(
     level=settings.log_level,
@@ -88,7 +101,10 @@ app = FastAPI(
 #   2. CORSMiddleware           — decorates the 500 on its way back out.
 #   3. SecurityHeadersMiddleware — outside CORS, so the headers land on preflight
 #      replies and on responses CORS rejects too.
-#   4. RequestIdMiddleware      — outermost, so the id is set before anything
+#   4. MetricsMiddleware        — inside RequestIdMiddleware so its logs carry
+#      the request id, and outside SecurityHeaders/CORS/ErrorHandling so every
+#      HTTP request (including preflight and caught 500s) is counted.
+#   5. RequestIdMiddleware      — outermost, so the id is set before anything
 #      below logs, and is attached to every response including the rejected and
 #      synthesised ones.
 app.add_middleware(ErrorHandlingMiddleware)
@@ -102,9 +118,14 @@ app.add_middleware(
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(MetricsMiddleware)
 app.add_middleware(RequestIdMiddleware)
 
 app.include_router(auth.router)
+app.include_router(sso.router)
+app.include_router(alerts.router)
+app.include_router(integrations.router)
+app.include_router(audit.router)
 app.include_router(domains.router)
 app.include_router(scans.router)
 app.include_router(schedules.router)
@@ -119,6 +140,11 @@ app.include_router(reports.router)
 @app.get("/health", tags=["system"], summary="Liveness probe")
 async def health() -> dict[str, str]:
     return {"status": "ok", "version": settings.api_version}
+
+
+@app.get("/metrics", tags=["system"], summary="Prometheus metrics", include_in_schema=False)
+async def prometheus_metrics(request: Request) -> Response:
+    return await render_metrics_response(request)
 
 
 @app.get("/health/ready", tags=["system"], summary="Readiness probe")

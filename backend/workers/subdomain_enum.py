@@ -46,6 +46,7 @@ from db.database import session_scope
 from models import Asset, AssetStatus, Finding, Severity
 from workers.context import ScanContext, run_async
 from workers.safe_http import safe_client
+from workers.takeover import detect_takeovers, persist_takeover_findings
 from workers.wordlists import SUBDOMAIN_WORDLIST
 
 STAGE = "subdomain_enum"
@@ -383,6 +384,16 @@ def run(self, ctx_data: dict[str, Any]) -> dict[str, Any]:
 
     if leaking:
         _record_axfr_finding(ctx, leaking)
+
+    if ctx.option("enable_takeover_checks", True) and in_scope_candidates and not ctx.is_cancelled():
+        takeovers = run_async(detect_takeovers(ctx, in_scope_candidates))
+        if takeovers:
+            recorded = persist_takeover_findings(ctx, takeovers)
+            ctx.bump_counters(findings=recorded)
+            for hit in takeovers:
+                ctx.warn(
+                    f"Potential subdomain takeover ({hit['provider']}) on {hit['hostname']} -> {hit['cname']}"
+                )
 
     return {
         **ctx.to_dict(),

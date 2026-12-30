@@ -193,27 +193,46 @@ def test_the_check_constraints_actually_reject_bad_rows(migrated):
         _insert("weekly", 3, 6)
 
 
+def test_upgrade_head_creates_phase1_tables(migrated):
+    tables = set(sa.inspect(migrated).get_table_names())
+    assert {
+        "api_keys",
+        "password_reset_tokens",
+        "org_invitations",
+        "audit_logs",
+        "finding_comments",
+        "notification_channels",
+    } <= tables
+
+
 def test_downgrade_removes_the_table_and_the_enum(migrated):
     """``down_revision`` chaining is only proven by walking it.
 
     A downgrade that leaves the type behind makes the next upgrade fail with
     "type already exists", which turns a rollback into an outage.
     """
-    result = _alembic("downgrade", "-1")
+    result = _alembic("downgrade", "0004_refresh_sessions")
     assert result.returncode == 0, result.stdout + result.stderr
 
     try:
-        assert "scan_schedules" not in sa.inspect(migrated).get_table_names()
+        tables = set(sa.inspect(migrated).get_table_names())
+        assert "scan_schedules" not in tables
+        assert "notification_channels" not in tables
         with migrated.connect() as conn:
             remaining = conn.execute(
-                sa.text("SELECT count(*) FROM pg_type WHERE typname = 'scan_cadence'")
+                sa.text(
+                    "SELECT count(*) FROM pg_type "
+                    "WHERE typname IN ('scan_cadence', 'notification_channel_type')"
+                )
             ).scalar_one()
         assert remaining == 0, "the enum type outlived its table"
 
         # Back up again, which is what proves the downgrade was clean.
         result = _alembic("upgrade", "head")
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "scan_schedules" in sa.inspect(migrated).get_table_names()
+        assert {"scan_schedules", "notification_channels", "audit_logs"} <= set(
+            sa.inspect(migrated).get_table_names()
+        )
     finally:
         # The following tests in this module need the schema present; if an
         # assertion above failed the database is left mid-flight, so put the

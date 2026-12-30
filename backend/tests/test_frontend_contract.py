@@ -37,7 +37,7 @@ TYPES_TS = BACKEND.parent / "frontend" / "src" / "lib" / "types.ts"
 
 DOMAINS = "/api/auth/organisation/domains"
 SCHEDULES = "/api/schedules"
-PASSWORD = "correct-horse-battery-staple-7"
+PASSWORD = "Correct-Horse-Battery-Staple-7!"
 
 
 # --- reading the TypeScript -------------------------------------------------
@@ -253,4 +253,183 @@ def test_the_domain_statuses_the_console_renders_are_the_ones_the_api_sends(type
     actual = {status.value for status in DomainVerificationStatus}
     assert declared == actual, (
         f"types.ts renders {sorted(declared)}, the backend sends {sorted(actual)}"
+    )
+
+
+def test_the_notification_channel_types_match_the_backend(types_source):
+    from models.base import NotificationChannelType
+
+    match = re.search(
+        r"export const NOTIFICATION_CHANNEL_TYPES = \[(.*?)\] as const;", types_source, re.DOTALL
+    )
+    assert match, "NOTIFICATION_CHANNEL_TYPES not found in types.ts"
+    declared = set(re.findall(r'"([a-z_]+)"', match.group(1)))
+
+    actual = {ctype.value for ctype in NotificationChannelType}
+    assert declared == actual
+
+
+async def test_phase1_security_workflow_shapes_match_the_console(client, org, types_source):
+    # User (/api/auth/me)
+    me = await client.get("/api/auth/me", headers=org["headers"])
+    assert me.status_code == 200, me.text
+    assert not _diff(
+        _interface_fields(types_source, "User"), set(me.json()), "User", "/api/auth/me"
+    )
+
+    # ApiKey & ApiKeyCreated (/api/auth/api-keys)
+    key_created = await client.post(
+        "/api/auth/api-keys",
+        json={"name": "contract-key", "role": "viewer"},
+        headers=org["headers"],
+    )
+    assert key_created.status_code == 201, key_created.text
+    assert not _diff(
+        _interface_fields(types_source, "ApiKeyCreated"),
+        set(key_created.json()),
+        "ApiKeyCreated",
+        "/api/auth/api-keys",
+    )
+    keys = await client.get("/api/auth/api-keys", headers=org["headers"])
+    assert keys.status_code == 200
+    assert not _diff(
+        _interface_fields(types_source, "ApiKey"),
+        set(keys.json()[0]),
+        "ApiKey",
+        "/api/auth/api-keys",
+    )
+
+    # OrgInvitation & OrgInvitationCreated (/api/auth/invitations)
+    inv_created = await client.post(
+        "/api/auth/invitations",
+        json={"email": "invitee@contract-corp.example", "role": "analyst"},
+        headers=org["headers"],
+    )
+    assert inv_created.status_code == 201, inv_created.text
+    assert not _diff(
+        _interface_fields(types_source, "OrgInvitationCreated"),
+        set(inv_created.json()),
+        "OrgInvitationCreated",
+        "/api/auth/invitations",
+    )
+    invs = await client.get("/api/auth/invitations", headers=org["headers"])
+    assert invs.status_code == 200
+    assert not _diff(
+        _interface_fields(types_source, "OrgInvitation"),
+        set(invs.json()[0]),
+        "OrgInvitation",
+        "/api/auth/invitations",
+    )
+
+    # NotificationChannel (/api/alerts/channels)
+    chan = await client.post(
+        "/api/alerts/channels",
+        json={
+            "name": "webhook-contract",
+            "channel_type": "webhook",
+            "min_severity": "high",
+            "webhook_url": "https://siem.contract-corp.example/hook",
+        },
+        headers=org["headers"],
+    )
+    assert chan.status_code == 201, chan.text
+    assert not _diff(
+        _interface_fields(types_source, "NotificationChannel"),
+        set(chan.json()),
+        "NotificationChannel",
+        "/api/alerts/channels",
+    )
+
+    # AuditLogEntry (/api/audit-logs)
+    logs = await client.get("/api/audit-logs", headers=org["headers"])
+    assert logs.status_code == 200, logs.text
+    assert logs.json()["items"]
+    assert not _diff(
+        _interface_fields(types_source, "AuditLogEntry"),
+        set(logs.json()["items"][0]),
+        "AuditLogEntry",
+        "/api/audit-logs",
+    )
+
+    # Finding & FindingComment (/api/findings)
+    finding = await client.post(
+        "/api/findings",
+        json={"title": "Contract manual finding", "severity": "high"},
+        headers=org["headers"],
+    )
+    assert finding.status_code == 201, finding.text
+    finding_id = finding.json()["id"]
+    assert not _diff(
+        _interface_fields(types_source, "Finding"),
+        set(finding.json()),
+        "Finding",
+        "/api/findings",
+    )
+
+    comment = await client.post(
+        f"/api/findings/{finding_id}/comments",
+        json={"body": "Contract verification note"},
+        headers=org["headers"],
+    )
+    assert comment.status_code == 201, comment.text
+    assert not _diff(
+        _interface_fields(types_source, "FindingComment"),
+        set(comment.json()),
+        "FindingComment",
+        "/api/findings/{id}/comments",
+    )
+
+
+async def test_phase2_integration_shapes_match_the_console(client, org, types_source):
+    from sqlalchemy import select
+
+    from db.database import AsyncSessionLocal
+    from models import Organisation
+
+    # Mark org domain verified so SSO allowed_domains validation passes
+    async with AsyncSessionLocal() as db_session:
+        org_row = await db_session.scalar(
+            select(Organisation).where(Organisation.domain == "contract-corp.example")
+        )
+        assert org_row is not None
+        org_row.verified_domains = ["contract-corp.example"]
+        await db_session.commit()
+
+    # SsoProviderConfig (/api/auth/sso/config)
+    sso_resp = await client.put(
+        "/api/auth/sso/config",
+        json={
+            "provider_name": "Okta",
+            "issuer_url": "https://contract.okta.com/oauth2/default",
+            "client_id": "client-123",
+            "client_secret": "secret-123",
+            "allowed_domains": ["contract-corp.example"],
+        },
+        headers=org["headers"],
+    )
+    assert sso_resp.status_code == 200, sso_resp.text
+    assert not _diff(
+        _interface_fields(types_source, "SsoProviderConfig"),
+        set(sso_resp.json()),
+        "SsoProviderConfig",
+        "/api/auth/sso/config",
+    )
+
+    # JiraConfig (/api/integrations/jira)
+    jira_resp = await client.put(
+        "/api/integrations/jira",
+        json={
+            "base_url": "https://contract.atlassian.net",
+            "user_email": "secops@contract-corp.example",
+            "api_token": "jira-token-123",
+            "project_key": "SEC",
+        },
+        headers=org["headers"],
+    )
+    assert jira_resp.status_code == 200, jira_resp.text
+    assert not _diff(
+        _interface_fields(types_source, "JiraConfig"),
+        set(jira_resp.json()),
+        "JiraConfig",
+        "/api/integrations/jira",
     )

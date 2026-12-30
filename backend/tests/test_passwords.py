@@ -89,36 +89,48 @@ def test_run_detection_does_not_condemn_ordinary_passphrases():
     walk. What matters is the fraction of the password those runs account for.
     """
     for password in (
-        "burst-defer-hijack-42",
-        "vault-12345-harbour",
-        "Ghjk-Wander-Moss-3",
+        "Burst-Defer-Hijack-42!",
+        "Vault-12345-Harbour!",
+        "Ghjk-Wander-Moss-3!",
     ):
         assert passwords.check(password) is None, password
-
-
-# --- and the other direction ------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "password",
     [
-        "correct-horse-battery-staple-7",
-        "glacier-tumbling-vault-19",
+        "Correct-Horse-Battery-Staple-7!",
+        "Glacier-Tumbling-Vault-19!",
         "Tr0ub4dor&3xkcd-ref",
         "Xk9$mQ2vLp7wRt",
-        "purple-monolith-8842",
-        "Quiet-Harbour-Lantern-9",
+        "Purple-Monolith-8842!",
+        "Quiet-Harbour-Lantern-9!",
         "kY7#nBv2$xQ9wL",
-        "tangerine-drift-90210",
+        "Tangerine-Drift-90210!",
         # Contains a mutated common word but is not built from one. Rejecting
         # this tier is how a strength policy makes people write passwords down.
         "Brand-N3w-Pass!",
-        "my-admin-console-key-7",
-        "the-monkey-and-the-dragon-4",
+        "My-Admin-Console-Key-7!",
+        "The-Monkey-And-The-Dragon-4!",
     ],
 )
 def test_strong_passwords_are_accepted(password):
     assert passwords.check(password) is None, password
+
+
+@pytest.mark.parametrize(
+    ("password", "expected_fragment"),
+    [
+        ("glacier-tumbling-vault-19!", "uppercase"),
+        ("GLACIER-TUMBLING-VAULT-19!", "lowercase"),
+        ("Glacier-Tumbling-Vault-One!", "number"),
+        ("GlacierTumblingVault19", "symbol"),
+    ],
+)
+def test_character_classes_are_enforced(password, expected_fragment):
+    problem = passwords.check(password)
+    assert problem is not None
+    assert expected_fragment in problem.lower()
 
 
 # --- account context --------------------------------------------------------
@@ -132,17 +144,17 @@ def test_password_derived_from_the_account_is_rejected():
 
 
 def test_context_does_not_reject_an_unrelated_password():
-    assert passwords.check("glacier-tumbling-vault-19", context=("acme", "acmecorp")) is None
+    assert passwords.check("Glacier-Tumbling-Vault-19!", context=("acme", "acmecorp")) is None
 
 
 def test_context_tolerates_a_coincidental_shared_word():
     """A shared word is not the same as a password built from the org name.
 
-    "my-glacier-vault-42" for an org called Vault Corp is strong; rejecting it
+    "My-Glacier-Vault-42!" for an org called Vault Corp is strong; rejecting it
     is the kind of false positive that makes people append "1" to something
     weaker until the form stops complaining.
     """
-    assert passwords.check("my-glacier-vault-42", context=("vault", "vaultcorp")) is None
+    assert passwords.check("My-Glacier-Vault-42!", context=("vault", "vaultcorp")) is None
     assert passwords.check("Limit-P4ssw0rd!", context=("limit", "limitco")) is None
 
 
@@ -261,7 +273,7 @@ async def test_registration_makes_no_network_call_when_disabled(client, monkeypa
             "org_name": "Nonet Co",
             "domain": "nonet.example",
             "email": "owner@nonet.example",
-            "password": "glacier-tumbling-vault-19",
+            "password": "Glacier-Tumbling-Vault-19!",
         },
     )
     assert response.status_code == 201, response.text
@@ -280,7 +292,7 @@ async def test_registration_refuses_a_breached_password_when_enabled(client, mon
             "org_name": "Breach Co",
             "domain": "breach.example",
             "email": "owner@breach.example",
-            "password": "glacier-tumbling-vault-19",
+            "password": "Glacier-Tumbling-Vault-19!",
         },
     )
     assert response.status_code == 400
@@ -300,7 +312,7 @@ async def test_registration_allows_a_clean_password_when_enabled(client, monkeyp
             "org_name": "Clean Co",
             "domain": "clean.example",
             "email": "owner@clean.example",
-            "password": "glacier-tumbling-vault-19",
+            "password": "Glacier-Tumbling-Vault-19!",
         },
     )
     assert response.status_code == 201, response.text
@@ -320,7 +332,7 @@ async def test_password_change_checks_the_breach_corpus_only_after_auth(client, 
         "org_name": "Order Co",
         "domain": "order.example",
         "email": "owner@order.example",
-        "password": "glacier-tumbling-vault-19",
+        "password": "Glacier-Tumbling-Vault-19!",
     }
     assert (await client.post("/api/auth/register", json=register)).status_code == 201
     token = (
@@ -342,7 +354,7 @@ async def test_password_change_checks_the_breach_corpus_only_after_auth(client, 
     # Wrong current password: rejected on credentials, corpus never consulted.
     response = await client.post(
         "/api/auth/password",
-        json={"current_password": "not-the-password", "new_password": "probe-target-value-1"},
+        json={"current_password": "not-the-password", "new_password": "Probe-Target-Value-1!"},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 400

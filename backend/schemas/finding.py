@@ -27,6 +27,10 @@ class FindingOut(BaseModel):
     remediation: str | None
     status: FindingStatus
     source: str | None
+    assignee_id: uuid.UUID | None = None
+    due_at: datetime | None = None
+    external_ticket_key: str | None = None
+    external_ticket_url: str | None = None
     evidence: dict[str, Any]
     references: list[str]
     first_seen: datetime | None
@@ -36,6 +40,9 @@ class FindingOut(BaseModel):
 
     # Denormalised for list views so the client does not need a second call.
     asset_hostname: str | None = None
+    assignee_email: str | None = None
+    assignee_name: str | None = None
+    comment_count: int = 0
 
 
 class FindingUpdate(BaseModel):
@@ -44,7 +51,27 @@ class FindingUpdate(BaseModel):
     status: FindingStatus | None = None
     severity: Severity | None = None
     remediation: str | None = None
+    assignee_id: uuid.UUID | None = None
+    due_at: datetime | None = None
     notes: str | None = Field(default=None, max_length=4000)
+
+
+class FindingCommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class FindingCommentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    finding_id: uuid.UUID
+    org_id: uuid.UUID
+    author_id: uuid.UUID | None
+    author_email: str | None = None
+    author_name: str | None = None
+    body: str
+    created_at: datetime
+    updated_at: datetime
 
 
 class FindingCreate(BaseModel):

@@ -12,7 +12,7 @@ import { ASSET_STATUS_LABEL, DOMAIN_STATUS_LABEL, FINDING_STATUS_LABEL, SCAN_STA
 import type { AssetStatus, DomainVerificationStatus, FindingStatus, ScanStatus, Severity } from "@/lib/types";
 
 const BASE =
-  "inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-1.5 py-0.5 text-2xs font-medium leading-4";
+  "inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-1.5 py-0.5 text-xs font-medium leading-4";
 
 const SEVERITY_TINT: Record<Severity, string> = {
   critical: "border-sev-critical-bg bg-sev-critical-bg text-sev-critical-fg",
@@ -140,7 +140,7 @@ export function RiskScore({ score, className }: { score: number; className?: str
   return (
     <span
       className={cn(
-        "inline-flex min-w-[2.25rem] justify-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium tabular",
+        "inline-flex min-w-[2.25rem] justify-center rounded border px-1.5 py-0.5 font-mono text-xs font-medium tabular",
         SEVERITY_TINT[band],
         className,
       )}

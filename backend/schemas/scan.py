@@ -49,6 +49,8 @@ class ScanConfig(BaseModel):
         default=50, ge=1, le=1000, description="Max concurrent connections per host"
     )
     include_wildcards: bool = False
+    enable_takeover_checks: bool = True
+    enable_http_checks: bool = True
 
     @field_validator("modules")
     @classmethod

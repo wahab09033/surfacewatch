@@ -448,7 +448,7 @@ function AssetRow({
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <h4 className="text-2xs font-medium uppercase tracking-wide text-muted">Open ports</h4>
+                <h4 className="text-xs font-medium uppercase tracking-wide text-muted">Open ports</h4>
                 {detail.data.ports.length === 0 ? (
                   <p className="mt-1.5 text-sm text-muted">None recorded.</p>
                 ) : (
@@ -465,7 +465,7 @@ function AssetRow({
                 )}
               </div>
               <div>
-                <h4 className="text-2xs font-medium uppercase tracking-wide text-muted">Technology</h4>
+                <h4 className="text-xs font-medium uppercase tracking-wide text-muted">Technology</h4>
                 {detail.data.tech_stack.length === 0 ? (
                   <p className="mt-1.5 text-sm text-muted">Nothing fingerprinted.</p>
                 ) : (

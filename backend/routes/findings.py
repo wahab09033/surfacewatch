@@ -1,26 +1,35 @@
-"""Findings: triage queue and vulnerability detail."""
+"""Findings: triage queue, vulnerability detail, ownership, SLA due dates, and comments."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from core.audit import add_audit_log
+from core.crypto import DecryptionError, decrypt_secret
 from core.deps import AnalystDep, CurrentUserDep, DbDep, PaginationDep
-from models import Asset, Finding, FindingStatus, Severity
+from models import Asset, Finding, FindingComment, FindingStatus, JiraIntegration, Severity, User, UserRole
 from schemas.common import Message, PaginatedResponse
-from schemas.finding import FindingCreate, FindingOut, FindingStatsOut, FindingUpdate
+from schemas.finding import (
+    FindingCommentCreate,
+    FindingCommentOut,
+    FindingCreate,
+    FindingOut,
+    FindingStatsOut,
+    FindingUpdate,
+)
 from services.ai_remediation import SOURCE_ANALYST
+from services.jira import JiraError, create_jira_issue
 
 router = APIRouter(prefix="/api/findings", tags=["findings"])
 
 _OPEN_STATUSES = [FindingStatus.OPEN, FindingStatus.TRIAGED, FindingStatus.CONFIRMED]
 
-# Ordering for severity sorts — Postgres would otherwise sort the enum
-# alphabetically, putting "critical" after "high".
 _SEVERITY_ORDER = {
     Severity.CRITICAL: 5,
     Severity.HIGH: 4,
@@ -39,20 +48,34 @@ async def _get_finding_or_404(finding_id: uuid.UUID, org_id: uuid.UUID, db: Asyn
     return finding
 
 
-async def _hostname_for(finding: Finding, org_id: uuid.UUID, db: AsyncSession) -> str | None:
-    """The finding's asset hostname, or None if it belongs to another org.
-
-    Scoped to the caller's org rather than looked up by asset_id alone. Every
-    write path already checks that a finding's asset belongs to the same
-    organisation, but the foreign key points at ``assets.id`` with no composite
-    constraint, so the database does not enforce it — and a bare lookup here
-    would turn any row that slipped through into a hostname disclosure.
-    """
-    if not finding.asset_id:
-        return None
-    return await db.scalar(
-        select(Asset.hostname).where(Asset.id == finding.asset_id, Asset.org_id == org_id)
+async def _enrich_single_finding(
+    finding: Finding, org_id: uuid.UUID, db: AsyncSession
+) -> FindingOut:
+    out = FindingOut.model_validate(finding)
+    if finding.asset_id:
+        out.asset_hostname = await db.scalar(
+            select(Asset.hostname).where(Asset.id == finding.asset_id, Asset.org_id == org_id)
+        )
+    if finding.assignee_id:
+        assignee = await db.execute(
+            select(User.email, User.full_name).where(
+                User.id == finding.assignee_id, User.org_id == org_id
+            )
+        )
+        row = assignee.first()
+        if row is not None:
+            out.assignee_email = row[0]
+            out.assignee_name = row[1]
+    out.comment_count = (
+        await db.scalar(
+            select(func.count(FindingComment.id)).where(
+                FindingComment.finding_id == finding.id,
+                FindingComment.org_id == org_id,
+            )
+        )
+        or 0
     )
+    return out
 
 
 @router.get("", response_model=PaginatedResponse[FindingOut], summary="List findings")
@@ -65,9 +88,14 @@ async def list_findings(
     asset_id: uuid.UUID | None = Query(default=None),
     scan_id: uuid.UUID | None = Query(default=None),
     cve_id: str | None = Query(default=None),
+    assignee_id: uuid.UUID | None = Query(default=None),
+    unassigned: bool = Query(default=False),
+    overdue: bool = Query(default=False),
     search: str | None = Query(default=None, description="Match title or description"),
     open_only: bool = Query(default=False),
-    sort: str = Query(default="severity", pattern="^(severity|cvss|created|last_seen)$"),
+    sort: str = Query(
+        default="severity", pattern="^(severity|cvss|created|last_seen|due_at)$"
+    ),
 ) -> PaginatedResponse[FindingOut]:
     conditions = [Finding.org_id == current.org_id]
     if severity:
@@ -82,14 +110,18 @@ async def list_findings(
         conditions.append(Finding.scan_id == scan_id)
     if cve_id:
         conditions.append(Finding.cve_id == cve_id.upper())
+    if assignee_id:
+        conditions.append(Finding.assignee_id == assignee_id)
+    if unassigned:
+        conditions.append(Finding.assignee_id.is_(None))
+    if overdue:
+        conditions.append(Finding.due_at.isnot(None))
+        conditions.append(Finding.due_at < datetime.now(timezone.utc))
+        conditions.append(Finding.status.in_(_OPEN_STATUSES))
     if search:
         pattern = f"%{search}%"
         conditions.append(Finding.title.ilike(pattern) | Finding.description.ilike(pattern))
 
-    # Rank severity explicitly. Sorting on the enum column would depend on the
-    # Postgres type's declaration order, and sorting on cvss_score alone drops
-    # score-less findings (exposed services, zone transfers) below trivial
-    # scored ones.
     severity_rank = case(_SEVERITY_ORDER, value=Finding.severity, else_=0)
     order = {
         "severity": (
@@ -100,18 +132,37 @@ async def list_findings(
         "cvss": (desc(Finding.cvss_score).nullslast(),),
         "created": (desc(Finding.created_at),),
         "last_seen": (desc(Finding.last_seen).nullslast(),),
+        "due_at": (Finding.due_at.asc().nullslast(), desc(severity_rank)),
     }[sort]
 
     total = await db.scalar(select(func.count(Finding.id)).where(*conditions)) or 0
 
+    assignee_user = aliased(User)
+    comment_counts = (
+        select(
+            FindingComment.finding_id.label("finding_id"),
+            func.count(FindingComment.id).label("comment_count"),
+        )
+        .where(FindingComment.org_id == current.org_id)
+        .group_by(FindingComment.finding_id)
+        .subquery()
+    )
+
     rows = await db.execute(
-        select(Finding, Asset.hostname)
-        # The org predicate belongs on the join, not just on Finding. A
-        # finding's asset_id is checked against the caller's org on every write
-        # path, but the FK is to assets.id alone — nothing in the schema forbids
-        # a row pointing across tenants, and this join would print the other
-        # org's hostname if one ever did.
+        select(
+            Finding,
+            Asset.hostname,
+            assignee_user.email,
+            assignee_user.full_name,
+            comment_counts.c.comment_count,
+        )
         .outerjoin(Asset, (Asset.id == Finding.asset_id) & (Asset.org_id == current.org_id))
+        .outerjoin(
+            assignee_user,
+            (assignee_user.id == Finding.assignee_id)
+            & (assignee_user.org_id == current.org_id),
+        )
+        .outerjoin(comment_counts, comment_counts.c.finding_id == Finding.id)
         .where(*conditions)
         .order_by(*order)
         .limit(page.limit)
@@ -119,9 +170,12 @@ async def list_findings(
     )
 
     items = []
-    for finding, hostname in rows:
+    for finding, hostname, assignee_email, assignee_name, comment_cnt in rows:
         item = FindingOut.model_validate(finding)
         item.asset_hostname = hostname
+        item.assignee_email = assignee_email
+        item.assignee_name = assignee_name
+        item.comment_count = comment_cnt or 0
         items.append(item)
 
     return PaginatedResponse[FindingOut](
@@ -135,15 +189,15 @@ async def list_findings(
     status_code=status.HTTP_201_CREATED,
     summary="Record a finding manually",
 )
-async def create_finding(body: FindingCreate, current: AnalystDep, db: DbDep) -> FindingOut:
-    hostname: str | None = None
+async def create_finding(
+    body: FindingCreate, request: Request, current: AnalystDep, db: DbDep
+) -> FindingOut:
     if body.asset_id:
         asset = await db.scalar(
             select(Asset).where(Asset.id == body.asset_id, Asset.org_id == current.org_id)
         )
         if asset is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
-        hostname = asset.hostname
 
     severity = body.severity or Severity.from_cvss(body.cvss_score)
     now = datetime.now(timezone.utc)
@@ -167,12 +221,22 @@ async def create_finding(body: FindingCreate, current: AnalystDep, db: DbDep) ->
         last_seen=now,
     )
     db.add(finding)
+    await db.flush()
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="finding.created",
+        resource_type="finding",
+        resource_id=finding.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"title": finding.title, "severity": finding.severity.value},
+    )
     await db.commit()
     await db.refresh(finding)
-
-    out = FindingOut.model_validate(finding)
-    out.asset_hostname = hostname
-    return out
+    return await _enrich_single_finding(finding, current.org_id, db)
 
 
 @router.get("/stats", response_model=FindingStatsOut, summary="Finding summary")
@@ -237,45 +301,54 @@ async def finding_stats(current: CurrentUserDep, db: DbDep) -> FindingStatsOut:
 @router.get("/{finding_id}", response_model=FindingOut, summary="Get one finding")
 async def get_finding(finding_id: uuid.UUID, current: CurrentUserDep, db: DbDep) -> FindingOut:
     finding = await _get_finding_or_404(finding_id, current.org_id, db)
-    out = FindingOut.model_validate(finding)
-    out.asset_hostname = await _hostname_for(finding, current.org_id, db)
-    return out
+    return await _enrich_single_finding(finding, current.org_id, db)
 
 
 @router.patch("/{finding_id}", response_model=FindingOut, summary="Triage a finding")
 async def update_finding(
-    finding_id: uuid.UUID, body: FindingUpdate, current: AnalystDep, db: DbDep
+    finding_id: uuid.UUID,
+    body: FindingUpdate,
+    request: Request,
+    current: AnalystDep,
+    db: DbDep,
 ) -> FindingOut:
     finding = await _get_finding_or_404(finding_id, current.org_id, db)
 
     data = body.model_dump(exclude_unset=True)
+    if "assignee_id" in data and data["assignee_id"] is not None:
+        assignee = await db.scalar(
+            select(User).where(
+                User.id == data["assignee_id"],
+                User.org_id == current.org_id,
+                User.is_active.is_(True),
+            )
+        )
+        if assignee is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Assignee not found in this organisation",
+            )
+
     notes = data.pop("notes", None)
-    # Compare before the setattr loop overwrites it. Stripped, so re-saving the
-    # triage form without touching the text is not recorded as a rewrite.
     remediation_changed = "remediation" in data and (data["remediation"] or "").strip() != (
         finding.remediation or ""
     ).strip()
+    changed_fields = sorted([*data.keys(), *(["notes"] if notes is not None else [])])
+
     for field, value in data.items():
         setattr(finding, field, value)
 
     if notes or remediation_changed:
-        # Rebuilt and reassigned rather than mutated: JSONB columns are only
-        # marked dirty on assignment.
         evidence = dict(finding.evidence or {})
         if notes:
             evidence["analyst_notes"] = notes
         if remediation_changed:
-            # The AI provenance described text that no longer exists. Leaving
-            # remediation_source="claude" on an analyst's rewrite would put a
-            # model's name against a human's advice, and the confidence and
-            # uncertainty notes refer to reasoning that has been thrown away.
             evidence["remediation_source"] = SOURCE_ANALYST
             evidence["remediation_model"] = None
             evidence["remediation_confidence"] = None
             evidence["remediation_uncertain"] = []
         finding.evidence = evidence
 
-    # Stamp resolution time when the finding leaves the open set.
     if body.status is not None:
         closed = {
             FindingStatus.REMEDIATED,
@@ -284,17 +357,230 @@ async def update_finding(
         }
         finding.resolved_at = datetime.now(timezone.utc) if body.status in closed else None
 
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="finding.updated",
+        resource_type="finding",
+        resource_id=finding.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={
+            "changed_fields": changed_fields,
+            "status": finding.status.value,
+            "severity": finding.severity.value,
+            "assignee_id": str(finding.assignee_id) if finding.assignee_id else None,
+        },
+    )
     await db.commit()
     await db.refresh(finding)
-
-    out = FindingOut.model_validate(finding)
-    out.asset_hostname = await _hostname_for(finding, current.org_id, db)
-    return out
+    return await _enrich_single_finding(finding, current.org_id, db)
 
 
 @router.delete("/{finding_id}", response_model=Message, summary="Delete a finding")
-async def delete_finding(finding_id: uuid.UUID, current: AnalystDep, db: DbDep) -> Message:
+async def delete_finding(
+    finding_id: uuid.UUID, request: Request, current: AnalystDep, db: DbDep
+) -> Message:
     finding = await _get_finding_or_404(finding_id, current.org_id, db)
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="finding.deleted",
+        resource_type="finding",
+        resource_id=finding.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"title": finding.title},
+    )
     await db.delete(finding)
     await db.commit()
     return Message(detail="Finding deleted")
+
+
+# --- Finding comments -------------------------------------------------------
+
+
+@router.get(
+    "/{finding_id}/comments",
+    response_model=list[FindingCommentOut],
+    summary="List analyst comments on a finding",
+)
+async def list_comments(
+    finding_id: uuid.UUID, current: CurrentUserDep, db: DbDep
+) -> list[FindingComment]:
+    await _get_finding_or_404(finding_id, current.org_id, db)
+    rows = await db.scalars(
+        select(FindingComment)
+        .where(
+            FindingComment.finding_id == finding_id,
+            FindingComment.org_id == current.org_id,
+        )
+        .order_by(FindingComment.created_at)
+    )
+    return list(rows)
+
+
+@router.post(
+    "/{finding_id}/comments",
+    response_model=FindingCommentOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a comment to a finding",
+)
+async def add_comment(
+    finding_id: uuid.UUID,
+    body: FindingCommentCreate,
+    request: Request,
+    current: AnalystDep,
+    db: DbDep,
+) -> FindingComment:
+    finding = await _get_finding_or_404(finding_id, current.org_id, db)
+    author = await db.scalar(select(User).where(User.id == current.id))
+    comment = FindingComment(
+        org_id=current.org_id,
+        finding_id=finding.id,
+        author_id=current.id,
+        author_email=current.email,
+        author_name=author.full_name if author else None,
+        body=body.body.strip(),
+    )
+    db.add(comment)
+    await db.flush()
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="finding.comment_added",
+        resource_type="finding",
+        resource_id=finding.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"comment_id": str(comment.id)},
+    )
+    await db.commit()
+    await db.refresh(comment)
+    return comment
+
+
+@router.delete(
+    "/{finding_id}/comments/{comment_id}",
+    response_model=Message,
+    summary="Delete a finding comment",
+)
+async def delete_comment(
+    finding_id: uuid.UUID,
+    comment_id: uuid.UUID,
+    request: Request,
+    current: AnalystDep,
+    db: DbDep,
+) -> Message:
+    comment = await db.scalar(
+        select(FindingComment).where(
+            FindingComment.id == comment_id,
+            FindingComment.finding_id == finding_id,
+            FindingComment.org_id == current.org_id,
+        )
+    )
+    if comment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+    if comment.author_id != current.id and not current.role.at_least(UserRole.ADMIN):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the comment author or an admin can delete this comment",
+        )
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="finding.comment_deleted",
+        resource_type="finding",
+        resource_id=finding_id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"comment_id": str(comment.id)},
+    )
+    await db.delete(comment)
+    await db.commit()
+    return Message(detail="Comment deleted")
+
+
+@router.post(
+    "/{finding_id}/jira",
+    response_model=FindingOut,
+    summary="Export a finding to Jira Cloud",
+)
+async def export_finding_to_jira(
+    finding_id: uuid.UUID,
+    request: Request,
+    current: AnalystDep,
+    db: DbDep,
+    force: bool = Query(default=False, description="Create a new issue even if one is already linked"),
+) -> FindingOut:
+    finding = await _get_finding_or_404(finding_id, current.org_id, db)
+    if finding.external_ticket_key and not force:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Finding is already linked to Jira issue {finding.external_ticket_key}",
+        )
+
+    integration = await db.scalar(
+        select(JiraIntegration).where(
+            JiraIntegration.org_id == current.org_id,
+            JiraIntegration.is_enabled.is_(True),
+        )
+    )
+    if integration is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Jira Cloud integration is not configured or is disabled for this organisation",
+        )
+
+    try:
+        api_token = decrypt_secret(integration.api_token_encrypted)
+    except DecryptionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Stored Jira API token cannot be decrypted",
+        ) from exc
+
+    hostname = (
+        await db.scalar(select(Asset.hostname).where(Asset.id == finding.asset_id))
+        if finding.asset_id
+        else None
+    )
+
+    try:
+        key, url = await create_jira_issue(
+            base_url=integration.base_url,
+            user_email=integration.user_email,
+            api_token=api_token,
+            project_key=integration.project_key,
+            issue_type=integration.issue_type,
+            finding=finding,
+            hostname=hostname,
+        )
+    except JiraError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    finding.external_ticket_key = key
+    finding.external_ticket_url = url
+    add_audit_log(
+        db,
+        org_id=current.org_id,
+        action="finding.jira_exported",
+        resource_type="finding",
+        resource_id=finding.id,
+        actor_user_id=current.id,
+        actor_email=current.email,
+        actor_type=current.auth_method,
+        request=request,
+        details={"issue_key": key, "issue_url": url},
+    )
+    await db.commit()
+    await db.refresh(finding)
+    return await _enrich_single_finding(finding, current.org_id, db)

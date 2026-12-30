@@ -63,6 +63,10 @@ SUBDOMAIN_WORDLIST: tuple[str, ...] = (
     "tmp", "temp", "test2", "mobile", "m", "ios", "android", "video",
     "conference", "meet", "zoom", "voip", "sip", "pbx", "asterisk",
     "smtp2", "mail2", "secure", "ssl", "cert", "ca", "crl", "ocsp",
+    # MDM, print, MSP, publishing, and AI-agent infrastructure
+    "mdm", "cem", "xenmobile", "papercut", "print", "printing", "psa",
+    "halo", "cacti", "mq", "mcp", "vibe", "manuscript", "submit", "galaxy",
+    "ansible", "agent", "comfyui", "webui",
 )
 
 
@@ -89,18 +93,18 @@ TOP_1000_EXTRA: tuple[int, ...] = (
     1194, 1352, 1434, 1521, 1604, 1812, 1883, 2082, 2083, 2086, 2087, 2095,
     2096, 2181, 2222, 2375, 2376, 2379, 2380, 2404, 2483, 2484, 2601, 2604,
     3001, 3002, 3268, 3299, 3307, 3333, 3690, 4000, 4040, 4200, 4243, 4369,
-    4444, 4505, 4506, 4567, 4786, 4840, 4848, 5001, 5002, 5005, 5010, 5044,
-    5222, 5269, 5353, 5355, 5555, 5601, 5672, 5673, 5701, 5850, 5901, 5902,
+    4444, 4505, 4506, 4567, 4646, 4786, 4840, 4848, 5001, 5002, 5005, 5010, 5044,
+    5173, 5222, 5269, 5353, 5355, 5555, 5601, 5672, 5673, 5701, 5850, 5901, 5902,
     5984, 5985, 5986, 6066, 6379, 6443, 6666, 6667, 7000, 7001, 7002, 7077,
-    7080, 7180, 7199, 7443, 7474, 7547, 7687, 7777, 8005, 8010, 8020, 8025,
-    8030, 8069, 8086, 8087, 8088, 8089, 8090, 8091, 8098, 8099, 8123, 8161,
-    8180, 8181, 8200, 8222, 8280, 8281, 8333, 8400, 8500, 8529, 8530, 8531,
+    7080, 7180, 7199, 7443, 7474, 7547, 7687, 7777, 8005, 8006, 8010, 8020, 8025,
+    8030, 8040, 8041, 8069, 8086, 8087, 8088, 8089, 8090, 8091, 8098, 8099, 8123, 8161,
+    8180, 8181, 8188, 8200, 8222, 8280, 8281, 8333, 8400, 8500, 8529, 8530, 8531,
     8686, 8800, 8834, 8880, 8983, 9000, 9001, 9002, 9042, 9043, 9060, 9080,
-    9090, 9091, 9092, 9200, 9201, 9300, 9418, 9443, 9500, 9600, 9800, 9981,
+    9090, 9091, 9092, 9191, 9192, 9195, 9200, 9201, 9300, 9418, 9443, 9500, 9600, 9800, 9981,
     9990, 9998, 10001, 10250, 10255, 10443, 11211, 11214, 11215, 15672,
     16010, 16992, 16993, 18080, 20000, 20720, 25565, 27017, 27018, 27019,
     28017, 32764, 33060, 44818, 47001, 47808, 50000, 50030, 50060, 50070,
-    50100, 55553, 61616, 61621,
+    50100, 55553, 61614, 61616, 61621,
 )
 
 TOP_1000_PORTS: tuple[int, ...] = tuple(sorted(set(TOP_100_PORTS) | set(TOP_1000_EXTRA)))
@@ -139,13 +143,17 @@ COMMON_SERVICES: dict[int, str] = {
     465: "smtps", 587: "submission", 636: "ldaps", 873: "rsync",
     993: "imaps", 995: "pop3s", 1433: "mssql", 1521: "oracle",
     2375: "docker", 2376: "docker-tls", 2379: "etcd", 3000: "http-alt",
-    3306: "mysql", 3389: "rdp", 5432: "postgresql", 5601: "kibana",
-    5672: "amqp", 5900: "vnc", 5984: "couchdb", 6379: "redis",
-    6443: "kubernetes-api", 7001: "weblogic", 8000: "http-alt",
-    8009: "ajp13", 8080: "http-proxy", 8443: "https-alt", 8888: "http-alt",
-    9000: "http-alt", 9042: "cassandra", 9092: "kafka", 9200: "elasticsearch",
-    9300: "elasticsearch-transport", 10250: "kubelet", 11211: "memcached",
-    15672: "rabbitmq-mgmt", 27017: "mongodb", 50070: "hadoop-namenode",
+    3306: "mysql", 3389: "rdp", 4646: "nomad", 5173: "vite-dev",
+    5432: "postgresql", 5601: "kibana", 5672: "amqp", 5900: "vnc",
+    5984: "couchdb", 6379: "redis", 6443: "kubernetes-api", 7001: "weblogic",
+    8000: "http-alt", 8006: "proxmox-ve", 8009: "ajp13", 8040: "screenconnect-relay",
+    8041: "screenconnect-web", 8080: "http-proxy", 8161: "activemq-console",
+    8188: "comfyui", 8443: "https-alt", 8500: "consul", 8888: "http-alt",
+    9000: "http-alt", 9042: "cassandra", 9090: "prometheus", 9092: "kafka",
+    9191: "papercut-http", 9192: "papercut-https", 9195: "papercut-mobility",
+    9200: "elasticsearch", 9300: "elasticsearch-transport", 10250: "kubelet",
+    11211: "memcached", 15672: "rabbitmq-mgmt", 27017: "mongodb",
+    50070: "hadoop-namenode", 61614: "activemq-ws", 61616: "activemq-openwire",
 }
 
 __all__ = [
