@@ -6,7 +6,7 @@ services:
     region: frankfurt
     rootDir: backend
     dockerfilePath: ./Dockerfile.render
-    healthCheckPath: /api/health
+    healthCheckPath: /health
     envVars:
       - key: ENVIRONMENT
         value: production
