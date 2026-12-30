@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     api_version: str = "1.0.0"
 
     # --- Database ----------------------------------------------------------
+    database_url_env: str = Field(default="", validation_alias="DATABASE_URL")
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     postgres_db: str = "surfacewatch"
@@ -330,9 +331,22 @@ class Settings(BaseSettings):
         """
         return f"{quote(self.postgres_user, safe='')}:{quote(self.postgres_password, safe='')}"
 
+    @staticmethod
+    def _normalise_db_url(raw: str, driver: str) -> str:
+        url = raw.strip()
+        for prefix in ("postgresql+asyncpg://", "postgresql+psycopg://", "postgresql://", "postgres://"):
+            if url.startswith(prefix):
+                url = f"postgresql+{driver}://" + url[len(prefix):]
+                break
+        if driver == "asyncpg":
+            url = url.replace("sslmode=", "ssl=").replace("&channel_binding=require", "").replace("?channel_binding=require&", "?")
+        return url
+
     @property
     def database_url(self) -> str:
         """Async URL used by the FastAPI application."""
+        if self.database_url_env.strip():
+            return self._normalise_db_url(self.database_url_env, "asyncpg")
         return (
             f"postgresql+asyncpg://{self._dsn_credentials}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
@@ -341,6 +355,8 @@ class Settings(BaseSettings):
     @property
     def sync_database_url(self) -> str:
         """Sync URL used by Celery workers and Alembic."""
+        if self.database_url_env.strip():
+            return self._normalise_db_url(self.database_url_env, "psycopg")
         return (
             f"postgresql+psycopg://{self._dsn_credentials}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"

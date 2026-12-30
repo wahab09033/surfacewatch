@@ -1,0 +1,36 @@
+# Render Free Web Service image: runs Alembic migrations, Celery worker, and
+# FastAPI inside a single container so the entire backend runs on $0/mo.
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install --no-install-recommends -y \
+        libpango-1.0-0 \
+        libpangoft2-1.0-0 \
+        libharfbuzz0b \
+        libfribidi0 \
+        libffi8 \
+        libjpeg62-turbo \
+        fontconfig \
+        fonts-dejavu-core \
+        shared-mime-info \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt ./
+RUN pip install -r requirements.txt
+
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /var/lib/surfacewatch/reports \
+    && chown -R app:app /var/lib/surfacewatch
+
+COPY --chown=app:app . .
+RUN sed -i 's/\r$//' /app/start_render.sh && chmod +x /app/start_render.sh
+
+USER app
+EXPOSE 10000
+CMD ["/bin/sh", "/app/start_render.sh"]

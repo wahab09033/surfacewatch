@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: surfacewatch-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    dockerfilePath: ./Dockerfile.render
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: ALLOW_ARBITRARY_TARGETS
+        value: "false"
+      - key: CORS_ORIGINS
+        value: https://surfacewatch-teal.vercel.app
+      - key: APP_PUBLIC_URL
+        value: https://surfacewatch-teal.vercel.app
+      - key: REFRESH_COOKIE_SAMESITE
+        value: none
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CELERY_BROKER_URL
+        sync: false
+      - key: CELERY_RESULT_BACKEND
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MFA_ENCRYPTION_KEY
+        sync: false

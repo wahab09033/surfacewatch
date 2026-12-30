@@ -6,6 +6,8 @@ scaled independently. The orchestrator chains them per scan.
 
 from __future__ import annotations
 
+import ssl
+
 from celery import Celery
 from celery.schedules import crontab
 from celery.signals import setup_logging, worker_process_init
@@ -58,6 +60,16 @@ celery_app.conf.update(
     task_soft_time_limit=3_300,
     task_time_limit=3_600,
     broker_transport_options={"visibility_timeout": 3_600},
+    **(
+        {"broker_use_ssl": {"ssl_cert_reqs": ssl.CERT_REQUIRED}}
+        if settings.celery_broker_url.startswith("rediss://")
+        else {}
+    ),
+    **(
+        {"redis_backend_use_ssl": {"ssl_cert_reqs": ssl.CERT_REQUIRED}}
+        if settings.celery_result_backend.startswith("rediss://")
+        else {}
+    ),
     task_routes={
         # Network-bound scanning work is isolated from report rendering, which
         # is CPU/memory heavy (WeasyPrint) and would otherwise stall scans.
